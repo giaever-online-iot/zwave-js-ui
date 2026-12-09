@@ -8,8 +8,8 @@
   (`docs/superpowers/specs/2026-11-01-audit-wave1-defects-design.md`, «Non-goals»).
 - **Naming:** audit findings are written «audit D9»; this spec's own decisions are D1, D2, ….
 - **Base read for this spec:** `origin/main` 8f2e3d7, plus PR #260 (audit wave 2, branch
-  `feat/audit-wave2-ux`, head b3a8c4b, **open**) and PR #271 (W-11, branch
-  `fix/pr-policy-startup`, **open**). Line numbers below are on main unless marked «#260».
+  `feat/audit-wave2-ux`, head b3a8c4b, **open**) and PR #271 (W-11, **merged** 2026-12-09
+  as e89b5a0, after the first read). Line numbers below are on main unless marked «#260».
 - **Status:** spec. Nothing built.
 
 ## Intent
@@ -34,7 +34,7 @@ gateway credential can manage only `zwave-js-ui`.
 | D9 backup creds in `backup.target` | **open**; #260 only redacts one line | #260 `src/bin/backup`: :91 `redact_url` exists and is used only at :591 («Shipped … to»). The target goes into duplicity's argv at :509-510, :518-519, :530-531 and :592; printed raw in `status` (:140 `"target" "${target:-(unset)}"`) and in the restore hint (:621). #260 `src/helper/catalog`:19 types `backup.target` as plain `string`; its validator (:62) accepts `sftp://u:p@host/…`. |
 | D12 `${{ }}` in `run:` | **open** | 30 expressions inside `run:` blocks (counted with a YAML walk of every step's `run`): 26 in `pr-build-snap.yml` (jobs `changes`, `ensure-track`, `build-publish`, `report`, `gate`), 4 in `release-on-merge.yml` (job `promote`). The PR-controlled ones: `needs.meta.outputs.track` (:106, :162, :249), `…archs_csv` (:252, :304), `matrix.arch` (:155, :166, …), `steps.meta.outputs.version` (release-on-merge :57); `meta` takes `version` and `platforms` from the PR's `snap/snapcraft.yaml` with no format check (pr-build-snap :65-68, release-on-merge :44-45). The Launchpad secret is inlined into script text (pr-build-snap :144). None inside a github-script `script:` (checked: 0 in both). #260 and #271 do not touch these files' `run:` blocks. |
 | D13 unattenuated Candid credential | **open** | `.github/scripts/store-gateway-login.py`:33 `PERMISSIONS = [PACKAGE_MANAGE, PACKAGE_VIEW]`, :50 `client.login(permissions=…, description=…, ttl=…)`, no `packages=`. craft-store 3.4.0 (the pinned `.in`) `BaseClient.login(…, packages: Sequence[endpoints.Package] \| None = None, channels=…)` (read from the 3.4.0 sdist). |
-| D15 actions by tag; gum by tag | **open** | 15 `uses:` lines, all by tag: `actions/checkout@v7` ×7, `upload-artifact@v7` ×3, `download-artifact@v8` ×2, `github-script@v9` ×2 (block-fork-prs :21, pr-build-snap :285) — #271 keeps `github-script@v9` in `block-fork-prs.yml`. gum: #260 `snap/snapcraft.yaml`:283-284 `# renovate: depName=charmbracelet/gum` / `source-tag: v0.17.0`. |
+| D15 actions by tag; gum by tag | **open** | 15 `uses:` lines, all by tag: `actions/checkout@v7` ×8, `upload-artifact@v7` ×3, `download-artifact@v8` ×2, `github-script@v9` ×2 (block-fork-prs :21, pr-build-snap :285) — #271 keeps `github-script@v9` in `block-fork-prs.yml`. gum: #260 `snap/snapcraft.yaml`:283-284 `# renovate: depName=charmbracelet/gum` / `source-tag: v0.17.0`. |
 | D4 automerge with no cooldown | **open** (his call) | `renovate.json`:49-62 (node, `automerge: true`), :63-81 (`zwave-js/zwave-js-ui` major/minor/patch, `automerge: true`); neither has `minimumReleaseAge`; the pip-compile, duplicity and gum rules have `7 days`. |
 | D11 passphrase on gpg argv | **fixed** (wave 1), dropped | #260 `src/bin/backup`:363, :374, :427 feed it with `--passphrase-fd 0`. |
 
@@ -104,9 +104,8 @@ D13 below pins the commit instead of the tag.
   `sanitize_config` (catalog :88-103) and its place in `post-refresh` (#260 hook :11),
   `setup_gdrive_env` (backup :493) as the model for loading credentials, and the
   `restored/<stamp>` restore hint (:621). Building on main alone would conflict with all of it.
-- **#271 (W-11) must merge first.** It adds `.github/scripts/workflows.test.sh`, which
-  D10 and D12 extend, and changes `block-fork-prs.yml`, whose `uses:` line D12 pins. Until
-  #271 lands no PR can merge anyway (its required check does not start).
+- **#271 (W-11): merged** (e89b5a0, 2026-12-09). It added `.github/scripts/workflows.test.sh`,
+  which D10 and D12 extend, and rewrote `block-fork-prs.yml`, whose `uses:` line D12 pins.
 - **W-5** owns every other setting; its approved spec leaves audit D15's two settings out
   (its D9), so W-4 runs them (D14).
 
@@ -134,9 +133,11 @@ by snapcraft itself (D13).
 
 ## Decisions
 
-### D1. One PR, built on main after #260 and #271 merge; one commit per decision
-Branch `feat/w4-security-hardening` from `origin/main` once both have merged; one commit
-per decision below, each with its test. Joachim merges.
+### D1. One PR, built on main after #260 merges; one commit per decision
+Branch `feat/w4-security-hardening` from `origin/main` once #260 has merged (#271 already
+has); one commit per decision below, each with its test. The plan's first task re-reads the
+#260 helpers and line numbers this spec cites on the merged main, since #260 may change
+before it lands. Joachim merges.
 **Why:** the snap-side decisions edit #260's files and call its helpers; the CI side
 extends #271's test. One PR gives one per-PR snap to check on a device; commit-per-decision
 keeps the review readable and any one decision revertable.
@@ -282,13 +283,21 @@ in `snap-release.sh` because it is already unit-tested (`snap-release.test.sh`).
   zwave-js-ui`; null or empty → a `::notice::` `credential is not limited to zwave-js-ui;
   re-mint it with store-gateway-login.py`; another package listed → `::warning::`; field
   absent → `::notice::` that the gateway did not report a scope. Annotations only, as today.
+- `store-gateway-login.py --unscoped` mints today's verified, unscoped credential (no
+  `packages=`), with its own test. It is the fallback if the scoped one is refused, so a
+  failure needs a re-mint, not a code change.
 - The rotation itself is Joachim's (step S5); Q2 asks when.
 **Why:** a leaked unscoped credential manages every snap and charm of his account for a
 year; scoped, only this one. The whoami field is how CI can show the rotation happened
 without printing anything secret. It is unverified that the Charmhub reply carries
 `packages` (charmcraft's `whoami` prints a token's packages, which suggests it does), so
 an absent field is a notice, not a failure. Unscoped is a notice, not a warning, so it does
-not cry wolf on every PR if Joachim picks Q2's later option.
+not cry wolf on every PR if Joachim picks Q2's later option. The `--unscoped` fallback
+exists because nobody has created a track with a scoped credential yet: S5 can only show
+that the gateway accepts it (an existing track answers 409, and whether the gateway checks
+scope before conflict is not known); the first real proof is the next PR that needs a new
+track, often a Renovate minor bump. If that `ensure-track` fails with 401/403, the recovery
+is S5 again with `--unscoped`.
 
 ### D12. Actions pinned to commit SHAs, kept current by Renovate (audit D15)
 - Every `uses:` becomes `owner/repo@<40-hex> # vX.Y.Z`, the SHA resolved from the tag
@@ -296,10 +305,16 @@ not cry wolf on every PR if Joachim picks Q2's later option.
   annotated tags).
 - `renovate.json` `extends` gains `helpers:pinGitHubActionDigests` (checked current in
   Renovate's docs, 2026-12-09), so Renovate updates the SHA and the comment together.
-  Action updates stay manual, as now (no automerge rule for them).
+  Once pinned, Renovate proposes every minor, patch and digest move, not only majors as
+  today. A `packageRule` for the `github-actions` manager groups all non-major action
+  updates into one PR («GitHub Actions») on a weekly schedule (`before 6am on monday`),
+  still merged by hand; majors stay separate PRs, also manual.
 - `workflows.test.sh` gains: every `uses:` in every workflow is pinned to 40 hex and
   carries a `# v…` comment.
 **Why:** a moved tag changes what runs next to the store credentials with no diff here.
+CLAUDE.md records that Actions bumps stay manual; grouping keeps that policy without one
+PR per action release, and the weekly batch keeps the pins from going stale under D14's
+«SHA pinning required».
 Pinning in the PR (rather than waiting for Renovate's «pin» PR) puts the change under the
 same review as the rest; the preset keeps it from going stale. The comment is what lets
 Renovate map the SHA back to a version.
@@ -374,8 +389,8 @@ All new tests must fail on the code before the change (the plan mutation-checks 
 | D7 | `tests/catalog_test.sh` | `sftp://u:p@h/x`, `b2://id:key@bucket`, `sftp://u:p%40x@h/x` rejected, message has no value; `sftp://u@h:22/x`, `sftp://u@[::1]/x`, `file:///x`, `s3://b/p` accepted |
 | D8 | `tests/hooks_test.sh` | post-refresh with `sftp://u:p%40ss@h/x` → target `sftp://u@h/x`, `backup.env` holds `BACKEND_PASSWORD=p@ss`, 0600; target **not** removed by `sanitize_config`; value absent from syslog and from the snapctl log's argv; second run no-op; write failure → rc 0, logged |
 | D10 | `.github/scripts/snap-release.test.sh`, `workflows.test.sh` | `is-release-version` yes/no table (`v11.26.1` yes; `v11.26`, `11.26.1`, `v11.26.1;id`, `v11.26.1-$(x)` no); `is-arch-list`; no `${{` in any `run:`/`script:` (mutation: re-insert one) |
-| D11 | `store-gateway-login.test.py`, `snap-create-track.test.py` | `login` called with `packages=[Package("zwave-js-ui","snap")]`; `--check` scope lines for scoped / null / other package / absent, with the faked whoami |
-| D12 | `workflows.test.sh` | every `uses:` 40-hex + `# v` comment (mutation: one back to `@v7`) |
+| D11 | `store-gateway-login.test.py`, `snap-create-track.test.py` | `login` called with `packages=[Package("zwave-js-ui","snap")]`, and without `packages` under `--unscoped`; `--check` scope lines for scoped / null / other package / absent, with the faked whoami |
+| D12 | `workflows.test.sh`, `tests/packaging_test.sh` | every `uses:` 40-hex + `# v` comment (mutation: one back to `@v7`); `renovate.json` extends `helpers:pinGitHubActionDigests` and has the grouped `github-actions` rule without `automerge` |
 | D13 | `tests/packaging_test.sh` | gum `source-commit` 40-hex, no `source-tag`; both Renovate regex managers match `snapcraft.yaml` |
 | D15 | `tests/packaging_test.sh` (only if built) | the chosen `minimumReleaseAge` on both rules |
 | D16 | `tests/packaging_test.sh` | README/CLAUDE.md phrases |
@@ -429,8 +444,11 @@ shred -u gateway.creds
 ```
 The third command prints a Candid link: tap it on the phone and sign in with Ubuntu One.
 The sixth runs against an **existing** track, so it creates nothing; «already exists» shows
-the gateway accepted the scoped credential for this snap. If it reports a 401/403 instead,
-stop before `gh secret set`: the old secret is still in place and nothing has changed.
+the gateway accepted the credential, though not for certain that it may create tracks (a 409
+may be answered before the scope is checked). If it reports a 401/403 instead, stop before
+`gh secret set`: the old secret is still in place and nothing has changed. The first PR that
+needs a new track is the real test: if its `ensure-track` fails with 401/403, run these
+commands again with `store-gateway-login.py --unscoped gateway.creds` and re-run that PR.
 Rotation moves the credential's expiry to about a year from the day it is run, which
 moves W-8's renewal reminder date with it.
 
@@ -462,7 +480,11 @@ chosen age after the release's timestamp; quote both times.
   `sudo tee` recipe.
 - `umask 077` for the daemon in addition to the directory modes (D3).
 - All 30 `${{ }}` in `run:` move to `env:`, not only the PR-controlled ones (D10).
-- Actions pinned in this PR, not by Renovate's own pin PR; action updates stay manual (D12).
+- Actions pinned in this PR, not by Renovate's own pin PR; non-major action updates grouped
+  into one weekly PR, merged by hand, per CLAUDE.md's «Actions bumps stay manual» (D12).
+  Automerging that group after 7 days on green checks, like gum's patches, is the
+  alternative if he wants less to merge.
+- `store-gateway-login.py --unscoped` as the fallback for a refused scoped credential (D11).
 - An unscoped credential is a notice, not a warning (D11).
 - A failed migration lets `sanitize_config` remove the target rather than failing the
   refresh (D8).
@@ -471,3 +493,5 @@ chosen age after the release's timestamp; quote both times.
 
 - Audit D1's remainder: `zwave.s2-*`, `zwave.s0-legacy` and a set `session.secret` stay
   readable by every local account via `snapctl get`; the help text does not say so.
+- Anything that reads `/var/snap/zwave-js-ui/current/…` as a normal user on a device (e.g.
+  agents' log checks on the cabin host) needs `sudo` after D2.
