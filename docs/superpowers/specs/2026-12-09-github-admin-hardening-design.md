@@ -4,15 +4,17 @@
 - **Classification:** bounded. Settings only: no code in this repository changes.
 - **Origin:** the 2026-10-31 package audit, appendix of
   `docs/superpowers/specs/2026-11-01-audit-wave1-defects-design.md` (D3, D5, D6, D7, D14, D15 there).
-- **Status:** spec. Nothing in it has been run. Every write below needs Joachim's own go
-  first. Everything in §1 and §2 was read on 2026-12-09 with `gh api` GETs only.
+- **Status:** approved; his answers to Q1–Q3 recorded 2026-12-10 (W-5 decisions 3, 4, 5).
+  Nothing in it has been run. Every write below needs Joachim's own go first. Everything in
+  §1 and §2 was read on 2026-12-09 with `gh api` GETs only, and re-read unchanged on
+  2026-12-10. The plan is `docs/superpowers/plans/2026-12-10-github-admin-hardening.md`.
 
 ## Already done, not repeated here
 
 - Repo secrets `REPO_WRITE_TOKEN` and `ZUI_PAT_TOKEN`: deleted 2026-11-10 22:24 CET.
 - Org secret `SNAPCRAFT_SESSION`: deleted 2026-11-10 22:30 CET.
-- Org secret `SNAPCRAFT_SESSION_COOKIE`: kept by W-5 decision 2 (2026-11-11). See D8
-  for a fact that came to light since.
+- Org secret `SNAPCRAFT_SESSION_COOKIE`: was kept by W-5 decision 2 (2026-11-11); W-5
+  decision 4 (2026-12-10) supersedes that: delete it. See D8.
 
 ## 1. Current state (verified 2026-12-09)
 
@@ -94,11 +96,13 @@ Step B (later, once home-assistant-snap's `auto-update.yml` declares
 The org keeps *create and approve* **on**, because home-assistant-snap opens its update PRs
 with `GITHUB_TOKEN`; after Step B, the repos where no workflow opens a PR can each be set
 to `false` like zwave-js-ui (one PUT each), not the org.
+**Decided:** Joachim chose this (Q2 option 1; W-5 decision 5, 2026-12-10). Step B stays a
+dated follow-up, waiting on home-assistant-snap's own change.
 **Why:** §2 shows Step A is a no-op for today's workflows and only guards future ones;
 an org-level flip today would stop home-assistant-snap's weekly update PRs. Keeping the
 org toggle on is the cost of that repo's design; `read` as the default still removes the
 silent write grant from every undeclared job, including in the two forks if they are ever
-enabled. Open question Q2 offers the alternatives.
+enabled.
 
 ### D3. Secret scanning and push protection on for zwave-js-ui
 `gh api -X PATCH repos/$R -f 'security_and_analysis[secret_scanning][status]=enabled' -f 'security_and_analysis[secret_scanning_push_protection][status]=enabled'`.
@@ -113,8 +117,9 @@ expected for automerge.
 **Why:** public repo, so it is free; the repo's CI handles three store/Launchpad
 credentials, and a leaked one in a commit would be caught at push, not after.
 
-### D4. Review requirement on `main`: required review in the existing branch protection, Renovate bypasses (recommended; Q1)
-Three options, his pick:
+### D4. Review requirement on `main`: required review in the existing branch protection, Renovate bypasses (decided: B)
+Three options were offered (Q1); Joachim chose **B** (Q1 option 1; W-5 decision 3,
+2026-12-10):
 
 | | What | Renovate automerge | His own PRs | robertsLando's PRs |
 |---|---|---|---|---|
@@ -157,9 +162,10 @@ no gain on a solo-maintainer repo. jmgiaever is deliberately **not** in the bypa
 he does not need it (`enforce_admins: false`), and keeping him out means a future
 `AUTOMERGE_TOKEN` minted from his account (W-8) cannot carry a review bypass into
 `auto-merge.yml`.
-Interactions: (1) W-11: while `enforce-pr-policy` does not start, every PR is blocked
-already; apply B **after #271 merges**, so the Renovate bypass can be seen working on a
-real Renovate PR (step 6 in §3). B must not touch the required checks, and W-11's fix must
+Interactions: (1) W-11: while `enforce-pr-policy` did not start, every PR was blocked
+already; B was to be applied **after #271 merges**, so the Renovate bypass can be seen
+working on a real Renovate PR (step 6 in §3). #271 merged 2026-12-09 21:52 UTC (main
+`e89b5a0`), so B no longer waits on it. B must not touch the required checks, and W-11's fix must
 keep the check's name. (2) `auto-merge.yml` (W-8): with B, an auto-merge it arms on
 robertsLando's PR waits for the approval as well as the checks, which is the intent.
 
@@ -192,7 +198,7 @@ github.com/settings/personal-access-tokens) → `ZUI_REPO_WRITE_TOKEN` → **Del
 invites a «regenerate». The REST API cannot list a user's PATs, so an agent cannot verify
 this step.
 
-### D8. `SNAPCRAFT_SESSION_COOKIE`: a fact for decision 2
+### D8. `SNAPCRAFT_SESSION_COOKIE`: delete it (decided; supersedes decision 2)
 Decision 2 kept the cookie because nanomq and music-assistant-server pass it to their
 `ensure-track` job. Its visibility is **private** (`gh api orgs/$O/actions/secrets`), and
 in GitHub's model a *Private repositories* org secret reaches private (and internal) repos
@@ -200,9 +206,10 @@ only. Both consumers are **public**, so they already receive an empty value. The
 private repos (go-core, ha-snap-updates) have no workflows. If that is right,
 deleting it changes nothing for any workflow. That reading of the visibility value comes
 from the web UI's wording; the REST docs do not define `private`. A run was not used
-to prove it. Q3 asks him whether this changes decision 2. This spec does not change the
-decision on its own.
-Command if he says delete: `gh secret delete SNAPCRAFT_SESSION_COOKIE --org giaever-online-iot`.
+to prove it.
+**Decided:** delete it now (Q3 option 1; W-5 decision 4, 2026-12-10, superseding decision
+2). It is irreversible (the value cannot be read back), so it runs on its own go.
+Command: `gh secret delete SNAPCRAFT_SESSION_COOKIE --org giaever-online-iot`.
 
 ### D9. Out of scope
 `allowed_actions` / `sha_pinning_required` and SHA-pinning (W-4's D15 half), Dependabot,
@@ -222,12 +229,13 @@ directory. `R=giaever-online-iot/zwave-js-ui; O=giaever-online-iot`.
 | 4 | D6 Greptile (web) | his clicks, §D6 | `gh api orgs/$O/installations --jq '[.installations[].app_slug]'` has no `greptile-apps` | reinstall from the Greptile site |
 | 5 | D7 expired PAT (web) | his clicks, §D7 | his eyes only (no API) | none needed |
 | 6 | D4 review rule | after #271 has merged: re-GET protection, compare with §1, then the PUT in §D4 | GET `…/protection --jq '.required_pull_request_reviews\|{n:.required_approving_review_count,d:.dismiss_stale_reviews,b:[.bypass_pull_request_allowances.apps[].slug]}'` → `1`, `true`, `["renovate"]`; `required_status_checks` unchanged; the next automerge Renovate PR is merged by `renovate[bot]` with no review | `gh api -X DELETE repos/$R/branches/main/protection/required_pull_request_reviews` (also the fix if Renovate's PRs stay blocked on the review) |
-| 7 | D8 cookie (only if Q3 says delete) | `gh secret delete SNAPCRAFT_SESSION_COOKIE --org $O` | `gh secret list --org $O` lacks it | cannot be restored (the value is gone); the route it served stopped working in October |
+| 7 | D8 cookie (decided: delete) | `gh secret delete SNAPCRAFT_SESSION_COOKIE --org $O` | `gh secret list --org $O` lacks it | cannot be restored (the value is gone); the route it served stopped working in October |
 | 8 | D2-B org token | only after home-assistant-snap declares permissions in `auto-update.yml` (its own change) | `gh api -X PUT orgs/$O/actions/permissions/workflow -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true` | GET → `read`, `true`; every repo's GET shows `read`; home-assistant-snap's next scheduled auto-update run opens its PR | `… -f default_workflow_permissions=write` |
 
 Order rationale: harmless and immediately verifiable first (1, 2); his web clicks can be
-batched in one sitting (3–5); the review rule waits for W-11 (6); the irreversible delete
-only on an explicit answer (7); the org-wide change last and gated on another repo (8).
+batched in one sitting (3–5); the review rule waited for W-11 (6; #271 has merged); the
+irreversible delete on its own go (7); the org-wide change last and gated on another repo
+(8).
 
 ## Acceptance steps
 
@@ -243,20 +251,24 @@ only on an explicit answer (7); the org-wide change last and gated on another re
 - S10. Agent: `SNAPCRAFT_SESSION_COOKIE` is in the state Q3 decided (deleted, or still present with its decision recorded).
 - S11. Agent: the org default token is `read` once home-assistant-snap declares its permissions, and that repo's next scheduled auto-update run opens its PR; until then this step is recorded as waiting on that repo.
 
-## Open questions (for Joachim)
+## Open questions: answered 2026-12-10
 
-**Q1. The review rule on `main`:**
-1. B: required review (1 approval, stale dismissed) in the existing protection, Renovate bypasses, required checks unchanged; applied after #271 merges *(recommended)*.
+Joachim answered all three with option 1 (W-5 decisions 3, 4 and 5). The offered options
+are kept here for the record.
+
+**Q1. The review rule on `main`** → **1 (B)**, W-5 decision 3. Recorded in D4.
+1. B: required review (1 approval, stale dismissed) in the existing protection, Renovate bypasses, required checks unchanged; applied after #271 merges *(recommended; chosen)*.
 2. A: keep main as it is (checks only); robertsLando can merge on green checks alone.
 3. C: move protection to a repo ruleset with Renovate + admin bypass.
 
-**Q2. The default workflow token:**
-1. zwave-js-ui `read` / no PR create-approve now; the org `read` (create toggle kept on) once home-assistant-snap's `auto-update.yml` declares `contents: write, pull-requests: write` *(recommended)*.
+**Q2. The default workflow token** → **1**, W-5 decision 5. Recorded in D2.
+1. zwave-js-ui `read` / no PR create-approve now; the org `read` (create toggle kept on) once home-assistant-snap's `auto-update.yml` declares `contents: write, pull-requests: write` *(recommended; chosen)*.
 2. zwave-js-ui only; leave the org at `write`.
 3. Both now, accepting that home-assistant-snap's weekly update PR stops until it declares its permissions.
 
-**Q3. `SNAPCRAFT_SESSION_COOKIE`, new fact:** its visibility is *private repositories*, and
-the two repos that pass it (nanomq, music-assistant-server) are public, so they already
-get an empty value. Decision 2 assumed they received it.
-1. Delete it now: no workflow can read it *(recommended)*.
+**Q3. `SNAPCRAFT_SESSION_COOKIE`** → **1 (delete)**, W-5 decision 4, superseding decision 2.
+Recorded in D8. The fact behind it: its visibility is *private repositories*, and the two
+repos that pass it (nanomq, music-assistant-server) are public, so they already get an
+empty value; decision 2 assumed they received it.
+1. Delete it now: no workflow can read it *(recommended; chosen)*.
 2. Keep it as decision 2 says until both repos move to the Candid credential.
