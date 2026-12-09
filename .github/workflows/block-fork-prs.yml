@@ -1,6 +1,15 @@
 name: Block non-conforming PRs (auto-close + label)
+# pull_request, not pull_request_target: GitHub blocks pull_request_target in public
+# repositories by default since 2026-12-02 (https://gh.io/securely-using-pull_request_target);
+# the run ends in startup_failure with no jobs, so the required enforce-pr-policy check never
+# reports and every PR's merge is blocked. For in-repo PRs (the only ones this repo accepts)
+# the token below is write, so wrong-target PRs are still labelled, commented and closed.
+# A fork PR gets a read-only token: its label/comment/close calls fail with 403 and the job
+# fails, so the required check stays red and the PR cannot merge, but it is no longer
+# auto-closed (close it by hand). No branches filter: it must see wrong-target PRs too.
+# Guarded by .github/scripts/workflows.test.sh.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, synchronize, ready_for_review]
 
 permissions:

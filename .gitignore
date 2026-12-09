@@ -22,3 +22,6 @@ __pycache__/
 # Local on-device test scripts (one per PR, not part of the build)
 .test/
 tests/.tmp.*
+
+# Orchestrated worker worktrees
+/.worktrees/
