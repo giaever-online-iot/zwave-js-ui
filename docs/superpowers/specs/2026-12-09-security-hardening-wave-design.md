@@ -57,8 +57,9 @@ D13 below pins the commit instead of the tag.
 
 ## Non-goals
 
-- Repository and organisation **settings** (`allowed_actions`, `sha_pinning_required`,
-  default token, rulesets, secret scanning): W-5 owns settings. D14 hands W-4's two over.
+- Repository and organisation **settings** other than audit D15's two (default token,
+  rulesets, secret scanning, secret visibility): W-5 owns them. W-4 owns only
+  `allowed_actions` and `sha_pinning_required`, as its last step (D14).
 - Audit D1's remainder: snap-config secrets (`zwave.s2-*`, `zwave.s0-legacy`, a set
   `session.secret`) stay readable by every local account through `snapctl get`. Not in
   this wish's list; recorded as a follow-up.
@@ -106,7 +107,8 @@ D13 below pins the commit instead of the tag.
 - **#271 (W-11) must merge first.** It adds `.github/scripts/workflows.test.sh`, which
   D10 and D12 extend, and changes `block-fork-prs.yml`, whose `uses:` line D12 pins. Until
   #271 lands no PR can merge anyway (its required check does not start).
-- **W-5** owns settings; D14 lists what it must run, and when.
+- **W-5** owns every other setting; its approved spec leaves audit D15's two settings out
+  (its D9), so W-4 runs them (D14).
 
 ## Approaches considered
 
@@ -319,21 +321,28 @@ the tag. A commit cannot move. The gum patch automerge rule (7 days) keeps worki
 now as a value+digest update. The regex test catches a manager that silently stops
 matching, the failure Renovate only logs.
 
-### D14. The settings half of audit D15 goes to W-5, after this PR merges
-W-4 changes no settings. These two belong with W-5's settings work and must run only
-**after** this PR is on main (with them on, every unpinned `uses:` fails at start-up):
-```bash
-gh api -X PUT repos/giaever-online-iot/zwave-js-ui/actions/permissions -F enabled=true -f allowed_actions=selected -F sha_pinning_required=true
-gh api -X PUT repos/giaever-online-iot/zwave-js-ui/actions/permissions/selected-actions -F github_owned_allowed=true -F verified_allowed=false
-```
-Verify: `gh api repos/giaever-online-iot/zwave-js-ui/actions/permissions` →
-`allowed_actions: selected, sha_pinning_required: true`; the next PR's checks all start.
-Rollback: the first command with `allowed_actions=all -F sha_pinning_required=false`.
-Note for the controller: W-5's spec (D9 «Out of scope») currently lists this as «W-4's
-D15 half», while W-4's brief says settings go to W-5. One of the two wishes has to own it.
-**Why:** settings are W-5's scope by the brief; the order matters because the setting
-enforces what this PR does. Every action used is `actions/*` (GitHub-owned), so no
-pattern list is needed.
+### D14. W-4's last step: only GitHub-owned actions, SHA pinning required (controller's ruling)
+After this PR is on main, and only on Joachim's direct go to the session that runs it,
+the repository's Actions policy is tightened. Every command runs as `jmgiaever`;
+`R=giaever-online-iot/zwave-js-ui`.
+
+| # | Step | Command | Verify | Rollback |
+|---|---|---|---|---|
+| 0 | Read the state first; stop if it differs | `gh api repos/$R/actions/permissions` | `enabled: true, allowed_actions: all, sha_pinning_required: false` (as read 2026-12-09 by W-5); and `grep -rhoE 'uses: *[^ ]+' .github/workflows/` on main shows only `actions/…@<40 hex>` | — |
+| 1 | Allow selected actions, require SHA pins | `gh api -X PUT repos/$R/actions/permissions -F enabled=true -f allowed_actions=selected -F sha_pinning_required=true` | GET → `allowed_actions: selected, sha_pinning_required: true` | `gh api -X PUT repos/$R/actions/permissions -F enabled=true -f allowed_actions=all -F sha_pinning_required=false` |
+| 2 | Selected = GitHub-owned only | `gh api -X PUT repos/$R/actions/permissions/selected-actions -F github_owned_allowed=true -F verified_allowed=false` | `gh api repos/$R/actions/permissions/selected-actions` → `github_owned_allowed: true, verified_allowed: false`, no patterns | step 1's rollback (it makes the list irrelevant) |
+| 3 | Live check | — | the next PR's checks (`lint-test`, `test`, `enforce-pr-policy`, and `gate` when it builds) all start and pass; a run that fails at start-up with «not allowed» or «must be pinned» means roll back step 1 at once | step 1's rollback |
+
+Steps 1 and 2 run back to back: the selected-actions list applies only once
+`allowed_actions` is `selected`.
+**Why:** this is the controller's ruling (2026-12-10): W-5's spec, which Joachim has
+approved, lists these two settings as out of scope (its D9 «allowed_actions /
+sha_pinning_required … W-4's D15 half»), and changing an approved spec would need his
+approval again; W-4's spec is not approved yet, so W-4 takes them. They run after the
+merge because the setting enforces what this PR does: with it on, any unpinned `uses:`
+fails at start-up. They need his direct go because they are an outward-facing settings
+change. Every action used is `actions/*` (GitHub-owned), so no pattern list is needed;
+Renovate is an app, not an action, so it is unaffected.
 
 ### D15. Renovate cooldown (audit D4): not built unless Joachim says which (Q1)
 If he picks an option in Q1, the PR adds its `minimumReleaseAge` (and, for option 2, the
@@ -404,6 +413,8 @@ on `renovate.json` before committing D12/D13/D15.
   the message does not show `p`; if the device ships backups to a password target, after
   the refresh `snap get zwave-js-ui backup.target` has no password, `status` lists
   `BACKEND_PASSWORD`, and `sudo zwave-js-ui.backup` ships.
+- **S8 — Agent (on Joachim's direct go):** after S2, run D14's steps 0–3 and quote each
+  verify output; the first PR after the change starts all its checks.
 
 S5 commands (run in a checkout of `main` after the merge; nothing here prints the credential):
 ```bash
@@ -423,7 +434,7 @@ stop before `gh secret set`: the old secret is still in place and nothing has ch
 Rotation moves the credential's expiry to about a year from the day it is run, which
 moves W-8's renewal reminder date with it.
 
-If Joachim picks a cooldown in Q1, one more step joins: **S8 — Agent:** the first
+If Joachim picks a cooldown in Q1, one more step joins: **S9 — Agent:** the first
 `zwave-js-ui` or Node release after the merge gets its Renovate PR no earlier than the
 chosen age after the release's timestamp; quote both times.
 
@@ -460,5 +471,3 @@ chosen age after the release's timestamp; quote both times.
 
 - Audit D1's remainder: `zwave.s2-*`, `zwave.s0-legacy` and a set `session.secret` stay
   readable by every local account via `snapctl get`; the help text does not say so.
-- W-5's D9 and W-4's brief disagree on who owns `allowed_actions`/`sha_pinning_required`
-  (D14).
