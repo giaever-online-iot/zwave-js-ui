@@ -286,7 +286,8 @@ in `snap-release.sh` because it is already unit-tested (`snap-release.test.sh`).
 - `store-gateway-login.py --unscoped` mints today's verified, unscoped credential (no
   `packages=`), with its own test. It is the fallback if the scoped one is refused, so a
   failure needs a re-mint, not a code change.
-- The rotation itself is Joachim's (step S5); Q2 asks when.
+- The rotation itself is Joachim's (step S5), **right after the PR merges** (decided by
+  Joachim, 2026-12-10, W-4 decision 2: Q2 option 1).
 **Why:** a leaked unscoped credential manages every snap and charm of his account for a
 year; scoped, only this one. The whoami field is how CI can show the rotation happened
 without printing anything secret. It is unverified that the Charmhub reply carries
@@ -359,12 +360,15 @@ fails at start-up. They need his direct go because they are an outward-facing se
 change. Every action used is `actions/*` (GitHub-owned), so no pattern list is needed;
 Renovate is an app, not an action, so it is unaffected.
 
-### D15. Renovate cooldown (audit D4): not built unless Joachim says which (Q1)
-If he picks an option in Q1, the PR adds its `minimumReleaseAge` (and, for option 2, the
-`matchUpdateTypes` split) to the node and `zwave-js/zwave-js-ui` rules in `renovate.json`,
-with a `description` giving his choice and date. If he picks «no cooldown», nothing changes.
+### D15. Renovate cooldown (audit D4): 3 days on the zwave-js-ui and Node rules (Q1 → option 1)
+**Decided by Joachim, 2026-12-10 (W-4 decision 1: Q1 option 1).** The PR adds
+`"minimumReleaseAge": "3 days"` to the node rule and to the `zwave-js/zwave-js-ui` rule in
+`renovate.json`, for all update types; `automerge` and `matchUpdateTypes` stay as they are
+(majors keep automerging). Each rule gets a `description` naming the cooldown and his
+choice with its date. Acceptance step S9 joins.
 **Why:** he chose automerge without a cooldown in #236; changing release policy is his
-call. It is in this PR only because it is one JSON edit next to D12/D13's.
+call, and he made it here. It is in this PR only because it is one JSON edit next to
+D12/D13's.
 
 ### D16. Docs follow the code
 README: a «Security» paragraph (data dirs owner-only; `sudo` to read logs/backups on the
@@ -452,11 +456,15 @@ commands again with `store-gateway-login.py --unscoped gateway.creds` and re-run
 Rotation moves the credential's expiry to about a year from the day it is run, which
 moves W-8's renewal reminder date with it.
 
-If Joachim picks a cooldown in Q1, one more step joins: **S9 — Agent:** the first
-`zwave-js-ui` or Node release after the merge gets its Renovate PR no earlier than the
-chosen age after the release's timestamp; quote both times.
+Joachim picked a cooldown in Q1 (option 1), so one more step joins: **S9 — Agent:** the
+first `zwave-js-ui` or Node release after the merge gets its Renovate PR no earlier than
+3 days after the release's timestamp; quote both times.
 
-## Open questions (for Joachim)
+## Open questions (answered by Joachim, 2026-12-10)
+
+Both answered «Approve the spec with both recommendations»: **Q1 → option 1** (W-4
+decision 1; built as D15) and **Q2 → option 1** (W-4 decision 2; S5 runs right after the
+merge). The questions as asked:
 
 **Q1. Renovate cooldown on the automerge rules that reach users (audit D4)?**
 1. **(Recommended)** 3 days on the `zwave-js-ui` and Node rules, all update types;
