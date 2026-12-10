@@ -131,6 +131,7 @@ jobs:
         arch: ${{ fromJSON(needs.meta.outputs.archs) }}
     env:
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+      LAUNCHPAD_WAIT_MINUTES: '90'   # W-12 D5/Q2: hand over to the collector after 90 min
     steps:
       - uses: actions/checkout@v7
         with:
@@ -150,9 +151,35 @@ jobs:
       # /etc/gai.conf; prefer IPv4 to force the reachable address.
       - name: Prefer IPv4 for the Launchpad fetch
         run: echo 'precedence ::ffff:0:0/96 100' | sudo tee -a /etc/gai.conf
+      # W-12: a re-run of a leg that handed its Launchpad build over resumes from
+      # the record that attempt uploaded. Attempt 1 never has one, and downloading
+      # by name would put an error annotation on every normal build (review finding 4).
+      - name: Launchpad state record from an earlier attempt (W-12)
+        if: ${{ github.run_attempt != '1' }}
+        uses: actions/download-artifact@v8
+        continue-on-error: true   # a re-run of a leg that never handed over has none
+        with:
+          name: lp-queued-${{ matrix.arch }}
+          path: ${{ runner.temp }}/lp-state-in
       - name: Remote-build ${{ matrix.arch }}
         id: build
-        run: .github/scripts/remote-build.sh "${{ matrix.arch }}"
+        env:
+          ARCH: ${{ matrix.arch }}
+          # Both must always be set: without them the record write fails (W-12).
+          SNAP_VERSION: ${{ needs.meta.outputs.version }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          STATE_IN: ${{ runner.temp }}/lp-state-in/lp-queued-${{ matrix.arch }}.json
+          STATE_OUT: ${{ runner.temp }}/lp-state-out/lp-queued-${{ matrix.arch }}.json
+        run: .github/scripts/remote-build.sh "$ARCH"
+      - name: Record the queued Launchpad build (W-12)
+        if: ${{ steps.build.outputs.queued == '1' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: lp-queued-${{ matrix.arch }}
+          path: ${{ runner.temp }}/lp-state-out/lp-queued-${{ matrix.arch }}.json
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true   # a re-run that hands over again replaces the earlier attempt's record
       - name: Publish ${{ matrix.arch }} to v<MM>/edge/pr-<PR>
         id: publish
         # PR-only (no PR number on dispatch) and only with a valid snap + a track.
@@ -214,18 +241,33 @@ jobs:
         # Make THIS arch's leg red when it didn't publish, so a transient gets a
         # targeted "Re-run failed jobs" and the failure is visible per-arch. The
         # cross-arch completeness decision still lives in `report`/`gate`.
+        # W-12 D7: a queued leg is red too (so "Re-run failed jobs" picks it up),
+        # but its error says it is queued, not failed.
         if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.ensure-track.result == 'success' }}
+        env:
+          ARCH: ${{ matrix.arch }}
+          PUBLISH: ${{ steps.publish.outcome }}
+          SNAPS: ${{ steps.build.outputs.snaps }}
+          QUEUED: ${{ steps.build.outputs.queued }}
+          LP_LINK: ${{ steps.build.outputs.lp_build }}   # not LP_BUILD: remote-build.sh runs that as a script path
         run: |
-          if [ "${{ steps.publish.outcome }}" != "success" ]; then
-            echo "::error::${{ matrix.arch }}: build/publish did not succeed (snaps=${{ steps.build.outputs.snaps }}, publish=${{ steps.publish.outcome }})."
+          if [ "$PUBLISH" != "success" ]; then
+            if [ "$QUEUED" = "1" ]; then
+              echo "::error::$ARCH: queued on Launchpad ($LP_LINK) — not a build failure. This leg re-runs by itself when Launchpad finishes."
+            else
+              echo "::error::$ARCH: build/publish did not succeed (snaps=$SNAPS, publish=$PUBLISH)."
+            fi
             exit 1
           fi
-          echo "${{ matrix.arch }} published."
+          echo "$ARCH published."
 
   report:
     needs: [changes, meta, ensure-track, build-publish]
     if: ${{ always() && github.event_name == 'pull_request' && needs.changes.outputs.build == 'true' }}
     runs-on: ubuntu-latest
+    outputs:
+      queued: ${{ steps.r.outputs.queued }}   # W-12: arch CSV still queued on Launchpad (names only), read by gate
+      missing: ${{ steps.r.outputs.missing }}  # W-12 F1: arch CSV not published (names only); gate subtracts queued
     steps:
       - uses: actions/checkout@v7
       - name: Download published markers
@@ -242,28 +284,43 @@ jobs:
           path: buildlogs
           merge-multiple: true
         continue-on-error: true
+      # W-12: the records of legs that handed their Launchpad build over.
+      - name: Download Launchpad state records (W-12)
+        uses: actions/download-artifact@v8
+        with:
+          pattern: lp-queued-*
+          path: lpstate
+          merge-multiple: true
+        continue-on-error: true
       - name: Render comment + completeness
         id: r
+        env:
+          TRACK: ${{ needs.meta.outputs.track }}
+          PR: ${{ github.event.pull_request.number }}
+          WANTED: ${{ needs.meta.outputs.archs_csv }}
+          ENSURE_TRACK: ${{ needs.ensure-track.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          TRACK="${{ needs.meta.outputs.track }}"
-          PR="${{ github.event.pull_request.number }}"
           CHAN="$TRACK/edge/pr-$PR"
-          WANTED="${{ needs.meta.outputs.archs_csv }}"
           PUBLISHED="$(ls markers/ 2>/dev/null | sed -n 's/^uploaded-//p' | paste -sd, - || true)"
+          # W-12: archs still queued on Launchpad for THIS head and attempt ("arch=<web>,…").
+          QUEUED_LINKS="$(.github/scripts/lp-build.sh queued-archs lpstate "$HEAD_SHA" "$RUN_ATTEMPT" "$PUBLISHED")"
           BODY="${RUNNER_TEMP}/comment.md"
-          SNAP_NAME="$SNAP_NAME" .github/scripts/pr-comment.sh "$CHAN" "$WANTED" "$PUBLISHED" > "$BODY"
+          SNAP_NAME="$SNAP_NAME" .github/scripts/pr-comment.sh "$CHAN" "$WANTED" "$PUBLISHED" "$QUEUED_LINKS" > "$BODY"
           # When the track couldn't be ensured (e.g. expired SNAPCRAFT_GATEWAY_CREDENTIALS),
           # uploads are skipped even though builds may have succeeded — say so explicitly
           # rather than letting the comment read like a build failure.
-          if [ "${{ needs.ensure-track.result }}" != "success" ]; then
+          if [ "$ENSURE_TRACK" != "success" ]; then
             {
               echo
               echo '⚠️ Release was blocked: the version track could not be ensured (see the **ensure-track** job — e.g. expired `SNAPCRAFT_GATEWAY_CREDENTIALS`; run `.github/scripts/store-gateway-login.py` to renew). Builds may have succeeded; fix the cause and use "Re-run failed jobs".'
             } >> "$BODY"
           fi
-          # Fold the build log into the comment only when nothing was published.
-          if [ -z "$PUBLISHED" ] && ls buildlogs/* >/dev/null 2>&1; then
+          # Fold the build log into the comment only when nothing was published and
+          # nothing is queued: a queued leg's log is all "Pending" lines (W-12 P6).
+          if [ -z "$PUBLISHED" ] && [ -z "$QUEUED_LINKS" ] && ls buildlogs/* >/dev/null 2>&1; then
             {
               echo
               echo '<details><summary>snapcraft log (last 50 KB)</summary>'
@@ -281,6 +338,7 @@ jobs:
           if [ "$w" = "$p" ]; then echo "complete=yes" >> "$GITHUB_OUTPUT"; else echo "complete=no" >> "$GITHUB_OUTPUT"; fi
           missing="$(comm -23 <(printf '%s\n' "$w") <(printf '%s\n' "$p") | paste -sd, - || true)"
           echo "missing=$missing" >> "$GITHUB_OUTPUT"
+          echo "queued=$(printf '%s' "$QUEUED_LINKS" | tr ',' '\n' | cut -d= -f1 | paste -sd, -)" >> "$GITHUB_OUTPUT"
       - name: Sticky PR comment
         uses: actions/github-script@v9
         env:
@@ -300,8 +358,16 @@ jobs:
             else await api.createComment({ owner, repo, issue_number, body });
       - name: Fail if any wanted arch is unpublished
         if: ${{ steps.r.outputs.complete != 'yes' }}
+        env:
+          MISSING: ${{ steps.r.outputs.missing }}
+          WANTED: ${{ needs.meta.outputs.archs_csv }}
+          QUEUED: ${{ steps.r.outputs.queued }}
         run: |
-          echo "::error::Incomplete publish: missing=[${{ steps.r.outputs.missing }}] wanted=[${{ needs.meta.outputs.archs_csv }}]"
+          if [ -n "$QUEUED" ]; then
+            echo "::error::Incomplete publish: queued on Launchpad=[$QUEUED] (not a build failure), missing=[$MISSING] wanted=[$WANTED]"
+          else
+            echo "::error::Incomplete publish: missing=[$MISSING] wanted=[$WANTED]"
+          fi
           exit 1
 
   # Always-on required check: green unless this PR changes build inputs AND the
@@ -312,17 +378,12 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - name: Require a published build for build-affecting PRs
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "Not a pull_request event — gate not applicable."; exit 0
-          fi
-          if [ "${{ needs.changes.outputs.build }}" != "true" ]; then
-            echo "No snap/src/requirements changes — no build required; gate passes."; exit 0
-          fi
-          if [ "${{ needs.report.result }}" = "success" ]; then
-            echo "Build published successfully; gate passes."; exit 0
-          fi
-          echo "::error::This PR changes build inputs but the snap build/publish did not succeed (report=${{ needs.report.result }}). Don't merge until the build is green and published."
-          exit 1
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BUILD: ${{ needs.changes.outputs.build }}
+          REPORT: ${{ needs.report.result }}
+          QUEUED: ${{ needs.report.outputs.queued }}
+          MISSING: ${{ needs.report.outputs.missing }}
+        run: .github/scripts/gate.sh
