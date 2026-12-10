@@ -23,7 +23,7 @@
 - `minimumReleaseAge: "3 days"` on the node and `zwave-js/zwave-js-ui` rules; automerge unchanged (spec D15, his Q1 answer).
 - Run repo tests from this `$HOME`-side worktree, never from `/tmp` (snap yq cannot read the host's `/tmp`). Whole-suite runs go under `flock -w 3600 /tmp/claude-1000/chim-suites.lock`.
 - Every new test is mutation-checked: break the code, see it FAIL, restore, see it PASS.
-- S5, S6, S7 (his) and S8 (on his direct go) are acceptance steps, not tasks in this plan. Change no GitHub setting, no secret, nothing on his device.
+- S5, S6, S7 (his) and S8 (on his direct go) are acceptance steps, not tasks in this plan. S6 is the first confined check of D2 (Task 4 dropped, W-4 decision 3); its `stat` lines run first. Change no GitHub setting, no secret, nothing on his device.
 
 ## Review Focus
 
@@ -204,49 +204,9 @@ git commit -m "fix(env-wrapper): run the daemon and exec under umask 077 (W-4 D3
 
 ---
 
-### Task 4: Confinement check of D2 on a non-live machine (controller's note b)
+### Task 4: (dropped) Confinement check of D2 on a non-live machine
 
-`chmod 700` of `$SNAP_DATA`/`$SNAP_COMMON` from a confined hook is unproven (the AppArmor template grants `wl` on `/var/snap/<snap>/<rev>/**`; whether that covers the directory itself is what this checks).
-
-**Machine:** a NON-live test machine with snapd where the agent has `sudo`. **Never Joachim's live controller.** Checked by the plan writer on 2026-12-10: the laptop has LXD 5.21 but the agent cannot use it (user not in the `lxd` group, LXD socket «permission denied», `sudo` needs a password); no other non-live host is known. The plan writer asked the controller on W-4's Q&A whether one exists. **If none is named by the time Task 3 is committed, skip Steps 2–5, add a report note on W-4 «D2 confinement check left to S6: no non-live machine reachable», and go on with Task 5.**
-
-- [ ] **Step 1: Get a per-PR snap**
-
-Push the branch and open the PR as a draft so `pr-build-snap` publishes it:
-```bash
-git push -u origin feat/w4-security-hardening
-gh pr create --draft --base main --title "W-4: security hardening wave" --body "W-4 (spec docs/superpowers/specs/2026-12-09-security-hardening-wave-design.md). Draft: built decision by decision."
-```
-Wait for the sticky comment's channel `v<MM>/edge/pr-<N>` (`gh pr view <N> --comments`). Go on with Task 5 meanwhile; come back when it is published.
-
-- [ ] **Step 2: Refresh path (post-refresh hook)**
-
-On the test machine:
-```bash
-sudo snap install zwave-js-ui --channel=latest/stable
-stat -c '%a %n' /var/snap/zwave-js-ui/current/ /var/snap/zwave-js-ui/common/      # expect 755 755 (old code)
-sudo snap refresh zwave-js-ui --channel=v<MM>/edge/pr-<N>
-stat -c '%a %U %n' /var/snap/zwave-js-ui/current/ /var/snap/zwave-js-ui/common/   # expect 700 root, both
-```
-
-- [ ] **Step 3: configure path**
-
-```bash
-sudo chmod 755 /var/snap/zwave-js-ui/current/ /var/snap/zwave-js-ui/common/
-sudo snap set zwave-js-ui server.port=8092
-stat -c '%a %n' /var/snap/zwave-js-ui/current/ /var/snap/zwave-js-ui/common/      # expect 700 700
-```
-
-- [ ] **Step 4: install path, and no denials**
-
-```bash
-sudo snap remove --purge zwave-js-ui && sudo snap install zwave-js-ui --channel=v<MM>/edge/pr-<N>
-stat -c '%a %n' /var/snap/zwave-js-ui/current/ /var/snap/zwave-js-ui/common/      # expect 700 700
-sudo journalctl --since -15min | grep -E 'now owner-only|could not make|apparmor="DENIED".*zwave-js-ui' 
-```
-Expected: «now owner-only» lines, no «could not make», no DENIED line naming a `chmod`/`setattr` on the two directories.
-
-- [ ] **Step 5: Record** the commands and outputs as a report note on W-4. If any `could not make` or DENIED appears, stop and report to the controller (the design needs to change); do not continue past Task 9.
+Dropped by the controller's ruling (W-4 decision 3, 2026-12-10): no non-live snapd host is available to agents (the laptop's LXD needs a group change, a laptop settings change not worth his go for one check; the other snapd hosts are live controllers). **S6 on Joachim's device is the first confined check of D2**, and its `stat` lines run before anything else there. D2 keeps the hooks never-fail, so a denied `chmod` only logs («could not make … owner-only») and the refresh still goes through. The task number is kept so the later task numbers stay as cited.
 
 ---
 
@@ -916,7 +876,7 @@ Expected: shellcheck silent; every suite `0 failed` / `All … passed` / `OK`; v
 
 - [ ] **Step 2: Bring main in** — `git fetch origin && git merge origin/main`; resolve by adapting this branch to main's shape; rerun Step 1.
 
-- [ ] **Step 3: Push, mark ready** — `git push` (or `-u origin feat/w4-security-hardening` if Task 4 did not push); `gh pr ready <N>` (or `gh pr create` as in Task 4 without `--draft`). The PR body lists the commits by decision, the «Spec citations re-read on main» deltas, the mutation-check summary, and the acceptance steps S1–S9 with who does each.
+- [ ] **Step 3: Push, mark ready** — `git push -u origin feat/w4-security-hardening`; `gh pr create --base main --title "W-4: security hardening wave"`. The PR body lists the commits by decision, the «Spec citations re-read on main» deltas, the mutation-check summary, and the acceptance steps S1–S9 with who does each.
 
 - [ ] **Step 4: Evidence for S1 and S4** — when the run finishes: `gh pr checks <N>` (all four required checks pass), the sticky comment's channel line for all three arches, and the `ensure-track` «Credential health» step's scope line (`gh run view <run-id> --log | grep -E 'credential (is not limited|scoped)|did not report'`). Put them on W-4 as report notes (not marks: the wish is not at acceptance yet).
 
