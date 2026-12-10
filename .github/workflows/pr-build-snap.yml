@@ -131,7 +131,7 @@ jobs:
         arch: ${{ fromJSON(needs.meta.outputs.archs) }}
     env:
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
-      LAUNCHPAD_WAIT_MINUTES: '90'   # W-12 D5/Q2: hand over to the collector after 90 min
+      LAUNCHPAD_WAIT_MINUTES: '2'   # W-12 D5/Q2: hand over to the collector after 90 min
     steps:
       - uses: actions/checkout@v7
         with:
