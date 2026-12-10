@@ -88,6 +88,13 @@ check "gate job id unchanged, no display name (required context)" "true false" \
   "$(yq '(.jobs | has("gate") | tostring) + " " + (.jobs.gate | has("name") | tostring)' "$PB")"
 check "gate names a queue, not a failure (Q1)" "true" \
   "$(yq '[.jobs.gate.steps[].run // "" | select(test("Queued on Launchpad: .* — not a build failure. This check re-runs by itself when Launchpad finishes; auto-merge stays armed."))] | length == 1' "$PB")"
+# Fix wave F1: a real failure next to a queued arch is named as a failure, not hidden behind the queue.
+check "report exposes missing" "true" "$(yq '.jobs.report.outputs | has("missing")' "$PB")"
+# shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
+check "gate reads report's missing through env" '${{ needs.report.outputs.missing }}' \
+  "$(yq '.jobs.gate.steps[] | select(.run) | .env.MISSING' "$PB")"
+check "gate names a real failure next to a queue (F1)" "true" \
+  "$(yq '[.jobs.gate.steps[].run // "" | select(test("Failed on Launchpad: .* — a real build failure; it is retried by the same re-run."))] | length == 1' "$PB")"
 
 [ "$fail" -eq 0 ] && echo "All workflow tests passed." || echo "Some workflow tests FAILED."
 exit "$fail"
