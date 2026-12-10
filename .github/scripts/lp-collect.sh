@@ -5,7 +5,9 @@
 # re-run the failed jobs so the legs collect and publish. Prints one line per PR:
 #   #<N>: <rerun|skip|cap> (<reason>)
 # Env: REPO (owner/name, required), GH_TOKEN (for gh), LP_COLLECT_MAX_ATTEMPTS (10),
-#      WORKFLOW_FILE (pr-build-snap.yml), LP_BUILD (path of lp-build.sh).
+#      WORKFLOW_FILE (pr-build-snap.yml), LP_BUILD (path of lp-build.sh),
+#      LP_COLLECT_BUDGET_SECONDS (480; overall deadline, checked before each PR and each state call;
+#      past it the tick prints "deadline: skip remaining PRs" and ends green).
 # P7: never fails the job — an API error for one PR is a ::warning:: and the next PR goes on.
 set -uo pipefail
 
@@ -13,12 +15,17 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 LP_BUILD="${LP_BUILD:-$HERE/lp-build.sh}"
 MAX_ATTEMPTS="${LP_COLLECT_MAX_ATTEMPTS:-10}"
+BUDGET="${LP_COLLECT_BUDGET_SECONDS:-480}"
 WORKFLOW_FILE="${WORKFLOW_FILE:-pr-build-snap.yml}"
 POS_INT='^[1-9][0-9]*$'
 SHA_RE='^[0-9a-f]{40}$'
 
 if [ -z "${REPO-}" ]; then echo "lp-collect.sh: REPO is required" >&2; exit 2; fi
 [[ $MAX_ATTEMPTS =~ $POS_INT ]] || MAX_ATTEMPTS=10
+[[ $BUDGET =~ $POS_INT ]] || BUDGET=480
+deadline=$(( $(date +%s) + BUDGET ))
+# P7: past the deadline the tick ends green; the next tick picks up the rest.
+out_of_time() { [ "$(date +%s)" -ge "$deadline" ] && { echo "deadline: skip remaining PRs"; return 0; }; return 1; }
 
 base="${RUNNER_TEMP:-$(mktemp -d)}"
 tmp="$(mktemp -d "$base/lp-collect.XXXXXX")"
@@ -41,6 +48,7 @@ rows="$(jq -r '.[]? | [.number, .head.sha, (.head.repo.full_name // "null")] | m
   echo "::warning::could not read the pull request list"; exit 0; }
 
 while IFS=$'\037' read -r n pr_head pr_repo; do
+  out_of_time && exit 0   # deadline
   [ -n "$n" ] || continue
   [[ $n =~ $POS_INT ]] || { warn "$n" "skipped: PR number is not a positive integer"; continue; }
   [ "$pr_repo" = "$REPO" ] || { say "$n" skip "fork"; continue; }
@@ -91,6 +99,7 @@ while IFS=$'\037' read -r n pr_head pr_repo; do
   all_final=1; summary=()
   for item in "${kept[@]}"; do
     arch="${item%%$'\t'*}"; recipe="${item#*$'\t'}"
+    out_of_time && exit 0   # deadline
     st="$("$LP_BUILD" state "$recipe" "$arch" 2>/dev/null | cut -f1)"
     [ -n "$st" ] || st=error
     case "$st" in built|failed|none) ;; *) all_final=0 ;; esac

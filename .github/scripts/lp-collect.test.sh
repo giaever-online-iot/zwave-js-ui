@@ -229,5 +229,65 @@ w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"
 jq '.[0].number="266/../x"' "$w/pulls.json" > "$w/p.json" && mv "$w/p.json" "$w/pulls.json"
 run "$w"; check "non-integer PR number: no POST" "0" "$(posts "$w")"
 
+# overall deadline (G2): a stub `date` on PATH serves `+%s` from a per-world clock file, one
+# line per call (the last line repeats), so the script itself has no test hook.
+clock() { # <w> <t1> <t2> ...
+  local w="$1"; shift; printf '%s\n' "$@" > "$w/clock"; echo 0 > "$w/clock.n"
+  cat > "$w/bin/date" <<EOS
+#!/usr/bin/env bash
+if [ "\$*" != "+%s" ]; then exec /usr/bin/date "\$@"; fi
+n=\$(( \$(cat "$w/clock.n") + 1 )); echo "\$n" > "$w/clock.n"
+v="\$(sed -n "\${n}p" "$w/clock")"; [ -n "\$v" ] || v="\$(tail -n 1 "$w/clock")"
+echo "\$v"
+EOS
+  chmod +x "$w/bin/date"
+}
+
+# (a) the deadline has passed at the first PR: nothing is asked, nothing is POSTed
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 1000
+run "$w"
+check "deadline passed at the first PR: line" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"
+check "deadline passed at the first PR: no POST" "0" "$(posts "$w")"
+check "deadline passed at the first PR: no PR line" "0" "$(printf '%s\n' "$OUT" | grep -c '^#')"
+check "deadline passed at the first PR: exit 0" "0" "$RC"
+
+# (a2) it passes between the PR check and the state call: still no state call, no POST
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 0 1000
+run "$w"
+check "deadline passed before a state call: line" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"
+check "deadline passed before a state call: no POST" "0" "$(posts "$w")"
+check "deadline passed before a state call: exit 0" "0" "$RC"
+
+# (b) it passes between the first and second PR: the first is handled, the second untouched
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"
+add_pr "$w" 267 "$SHA3" 222 "$SHA3" completed failure 1 "$REPO"
+clock "$w" 0 0 0 1000
+run "$w"
+check "deadline between two PRs: first PR re-run" "#266: rerun (amd64=built)" "$(line 266)"
+check "deadline between two PRs: one POST" "1" "$(posts "$w")"
+check "deadline between two PRs: line" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"
+check "deadline between two PRs: second PR untouched" "0" "$(printf '%s\n' "$OUT" | grep -c '^#267:')"
+check "deadline between two PRs: second PR never queried" "0" "$(grep -c 'head_sha=3333' "$w/gh.log")"
+check "deadline between two PRs: exit 0" "0" "$RC"
+
+# (c) budget not reached: unchanged
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 479
+run "$w"
+check "budget not reached: re-run as before" "#266: rerun (amd64=built)" "$(line 266)"
+check "budget not reached: no deadline line" "0" "$(printf '%s\n' "$OUT" | grep -c '^deadline')"
+
+# (d) a bad budget falls back to 480 (clock 479 proceeds), a valid one is honoured
+for bad in abc 0 -5 "1 2" 4.5 ""; do
+  w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 479
+  run "$w" LP_COLLECT_BUDGET_SECONDS="$bad"
+  check "bad budget [$bad] falls back to 480" "#266: rerun (amd64=built)" "$(line 266)"
+done
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 480
+run "$w"
+check "default budget is 480: 480 s elapsed is past it" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 100
+run "$w" LP_COLLECT_BUDGET_SECONDS=60
+check "LP_COLLECT_BUDGET_SECONDS=60 is honoured" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"
+
 if [ "$fail" -eq 0 ]; then echo "All lp-collect tests passed."; fi
 exit "$fail"
