@@ -1,0 +1,52 @@
+{
+  "start": 0,
+  "total_size": 1,
+  "entries": [
+    {
+      "self_link": "https://api.launchpad.net/devel/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-6894052566200f22be4f1f73cc7e0210/+build/3381504",
+      "web_link": "https://launchpad.net/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-6894052566200f22be4f1f73cc7e0210/+build/3381504",
+      "resource_type_link": "https://api.launchpad.net/devel/#snap_build",
+      "datecreated": "2026-12-10T01:30:26.988920+00:00",
+      "date_started": "2026-12-10T10:21:59.581282+00:00",
+      "datebuilt": "2026-12-10T10:41:30.958268+00:00",
+      "duration": "0:19:31.376986",
+      "date_first_dispatched": "2026-12-10T10:21:59.581282+00:00",
+      "builder_link": "https://api.launchpad.net/devel/builders/bos03-arm64-012",
+      "buildstate": "Successfully built",
+      "build_log_url": "https://launchpad.net/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-6894052566200f22be4f1f73cc7e0210/+build/3381504/+files/buildlog_snap_ubuntu_resolute_arm64_snapcraft-zwave-js-ui-6894052566200f22be4f1f73cc7e0210_BUILDING.txt.gz",
+      "title": "arm64 build of snapcraft-zwave-js-ui-6894052566200f22be4f1f73cc7e0210 snap package in ubuntu resolute-updates",
+      "dependencies": null,
+      "can_be_rescored": false,
+      "can_be_retried": false,
+      "can_be_cancelled": false,
+      "upload_log_url": null,
+      "distribution_link": "https://api.launchpad.net/devel/ubuntu",
+      "distro_series_link": "https://api.launchpad.net/devel/ubuntu/resolute",
+      "build_request_link": "https://api.launchpad.net/devel/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-6894052566200f22be4f1f73cc7e0210/+build-request/123653270",
+      "requester_link": "https://api.launchpad.net/devel/~giaever-online",
+      "snap_link": "https://api.launchpad.net/devel/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-6894052566200f22be4f1f73cc7e0210",
+      "archive_link": "https://api.launchpad.net/devel/ubuntu/+archive/primary",
+      "distro_arch_series_link": "https://api.launchpad.net/devel/ubuntu/resolute/arm64",
+      "arch_tag": "arm64",
+      "target_architectures": [
+        "arm64"
+      ],
+      "pocket": "Updates",
+      "snap_base_link": "https://api.launchpad.net/devel/+snap-bases/core26",
+      "channels": {
+        "snapcraft": "stable/launchpad-buildd"
+      },
+      "score": null,
+      "revision_id": "928031c726dfb6c8736377f322f6b04a2d907f21",
+      "store_upload_status": "Unscheduled",
+      "store_upload_url": null,
+      "store_upload_revision": null,
+      "store_upload_error_message": null,
+      "store_upload_error_messages": [],
+      "build_metadata_url": null,
+      "craft_platform": "arm64",
+      "http_etag": "\"375c39d1e030541e56bba3d265a1eb8e2c3192f9-c4a88e9a6ac4f0bf582f61eb7f9f408e59c89797\""
+    }
+  ],
+  "resource_type_link": "https://api.launchpad.net/devel/#snap_build-page-resource"
+}
