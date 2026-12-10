@@ -112,6 +112,152 @@ w="$(stub)"; lb "$w" state "$R_AMD" $'amd64\nevil' >/dev/null 2>&1; rc=$?
 check "state: newline-injected arch → exit 2" "2" "$rc"
 check "state: newline-injected arch → no network" "0" "$(wc -l < "$w/curl.log" | tr -d ' ')"; rm -rf "$w"
 
+mksnap() { # out version arch
+  local d; d="$(mktemp -d)"; mkdir -p "$d/meta"
+  yq ".version = \"$2\" | .architectures = [\"$3\"]" < "$FX/snap-yaml-arm64.yaml" > "$d/meta/snap.yaml"
+  head -c 262144 /dev/urandom > "$d/payload"
+  mksquashfs "$d" "$1" -noappend -quiet >/dev/null; rm -rf "$d"
+}
+WEB='https://launchpad.net/~giaever-online/giaever-online-craft-remote-build/+snap'
+B_ARM="$API/$R_ARM/+build/3381504"; W_ARM="$WEB/$R_ARM/+build/3381504"
+B_AMD="$API/$R_AMD/+build/3381400"; W_AMD="$WEB/$R_AMD/+build/3381400"
+F_ARM="$(jq -r '.[0]' "$FX/files-arm64.json")"     # …/+files/zwave-js-ui_v11.27.3_arm64.snap
+SHA="$(printf 'a%.0s' {1..40})"
+nlines() { wc -l < "$1/curl.log" | tr -d ' '; }
+
+# collect: set up a stub with a good (or given) snap served for F_ARM
+collect_stub() { # <snap-version> <snap-arch> -> prints workdir
+  local w; w="$(stub)"
+  mksnap "$w/good" "$1" "$2"
+  route "$w" "$B_ARM?ws.op=getFileUrls" "$FX/files-arm64.json"
+  route "$w" "$F_ARM" "$w/good"
+  echo "$w"
+}
+w="$(collect_stub v11.27.3 arm64)"
+out="$(lb "$w" collect "$B_ARM" arm64 v11.27.3 "$w/out")"; rc=$?
+check "collect: ok exit" "0" "$rc"
+check "collect: ok prints the path" "$w/out/zwave-js-ui_v11.27.3_arm64.snap" "$out"
+check "collect: ok file exists" "yes" "$([ -f "$w/out/zwave-js-ui_v11.27.3_arm64.snap" ] && echo yes || echo no)"
+check "collect: real-shaped file name lands in dir and matches the publish glob" "zwave-js-ui_v11.27.3_arm64.snap" "$( cd "$w/out" && ls -1 zwave-js-ui*arm64.snap )"
+check "collect: ok leaves no .part" "" "$(find "$w/out" -name '*.part')"
+rm -rf "$w"
+
+w="$(collect_stub v11.27.3 arm64)"; head -c 100000 "$w/good" > "$w/trunc"; : > "$w/routes"
+route "$w" "$B_ARM?ws.op=getFileUrls" "$FX/files-arm64.json"; route "$w" "$F_ARM" "$w/trunc"
+lb "$w" collect "$B_ARM" arm64 v11.27.3 "$w/out" >/dev/null 2>&1; rc=$?
+check "collect: truncated → exit 1, nothing left" "1:" "$rc:$(find "$w/out" -name '*.snap*')"; rm -rf "$w"
+
+w="$(collect_stub v11.27.2 arm64)"
+lb "$w" collect "$B_ARM" arm64 v11.27.3 "$w/out" >/dev/null 2>&1; rc=$?
+check "collect: wrong version → exit 1, nothing left" "1:" "$rc:$(find "$w/out" -name '*.snap*')"; rm -rf "$w"
+w="$(collect_stub v11.27.3 amd64)"
+lb "$w" collect "$B_ARM" arm64 v11.27.3 "$w/out" >/dev/null 2>&1; rc=$?
+check "collect: wrong arch → exit 1, nothing left" "1:" "$rc:$(find "$w/out" -name '*.snap*')"; rm -rf "$w"
+
+w="$(collect_stub v11.27.3 arm64)"; : > "$w/routes"
+route "$w" "$B_ARM?ws.op=getFileUrls" "$FX/files-arm64.json"; route "$w" "$F_ARM" "fail-once:$w/good"
+lb "$w" collect "$B_ARM" arm64 v11.27.3 "$w/out" >/dev/null 2>&1; rc=$?
+check "collect: dropped download retried → exit 0" "0" "$rc"
+check "collect: dropped download retried → fetched twice" "2" "$(grep -c "$F_ARM" "$w/curl.log")"; rm -rf "$w"
+
+for variant in 's/~giaever-online/~evil/:another owner' 's/giaever-online-craft-remote-build/other-project/:another project' \
+  's/_arm64\.snap/_amd64.snap/:another arch' 's/_v11\.27\.3_/_v1?x=y_/:a query'; do
+  w="$(stub)"
+  sedexp="${variant%%:*}"
+  jq -n --arg u "$(printf '%s' "$F_ARM" | sed -E "$sedexp")" '[$u]' > "$w/f.json"
+  route "$w" "$B_ARM?ws.op=getFileUrls" "$w/f.json"
+  lb "$w" collect "$B_ARM" arm64 v11.27.3 "$w/out" >/dev/null 2>&1; rc=$?
+  check "collect: file URL of ${variant##*:} → exit 1" "1" "$rc"
+  check "collect: file URL of ${variant##*:} → no download" "0" "$(grep -c '+files' "$w/curl.log")"; rm -rf "$w"
+done
+
+w="$(collect_stub v11.27.3 arm64)"; : > "$w/routes"
+jq -n --arg u "$F_ARM" --arg v "${F_ARM/v11.27.3/v11.27.4}" '[$u,$v]' > "$w/f2.json"
+route "$w" "$B_ARM?ws.op=getFileUrls" "$w/f2.json"; route "$w" "${F_ARM/v11.27.3/v11.27.4}" "$w/good"
+lb "$w" collect "$B_ARM" arm64 v11.27.3 "$w/out" >/dev/null 2>&1; rc=$?
+check "collect: two matching URLs → exit 1" "1" "$rc"
+check "collect: two matching URLs → no download" "0" "$(grep -c '+files' "$w/curl.log")"; rm -rf "$w"
+
+for bad in 'https://api.launchpad.net.evil.com/devel/~giaever-online/giaever-online-craft-remote-build/+snap/'"$R_ARM"'/+build/1' \
+  "$API/$R_ARM/+build/1/../../x" "$API/$R_ARM/+build/1?ws.op=x" "$B_ARM"$'\nhttps://evil'; do
+  w="$(stub)"; lb "$w" collect "$bad" arm64 v11.27.3 "$w/out" >/dev/null 2>&1; rc=$?
+  check "collect: invalid build URL [${bad: -24}] → exit 2, no network" "2:0" "$rc:$(nlines "$w")"; rm -rf "$w"
+done
+
+# record-write / record-check
+w="$(mktemp -d)"
+out="$(lb "$w" record-write "$w/d/rec.json" "$R_ARM" "$B_ARM" "$W_ARM" arm64 "$SHA" 1 v11.27.3; echo "rc=$?")"
+check "record: write exits 0" "rc=0" "$out"
+printf '%s\t%s\t%s\n' "$R_ARM" "$B_ARM" "$W_ARM" > "$w/want"
+lb "$w" record-check "$w/d/rec.json" arm64 "$SHA" --attempt 1 --version v11.27.3 > "$w/got"; rc=$?
+check "record: round trip exit" "0" "$rc"
+check "record: round trip output" "$(cat "$w/want")" "$(cat "$w/got")"
+check "record: run_attempt is a number" "number" "$(jq -r '.run_attempt|type' "$w/d/rec.json")"
+check "record: keys" "arch,build,head_sha,recipe,run_attempt,version,web_link" "$(jq -r 'keys|join(",")' "$w/d/rec.json")"
+lb "$w" record-check "$w/d/rec.json" arm64 "$SHA" >/dev/null; check "record-check: no flags is fine" "0" "$?"
+rm -rf "$w"
+
+w="$(mktemp -d)"
+lb "$w" record-write "$w/e.json" "$R_ARM" "" "" arm64 "$SHA" 3 v11.27.3; rc=$?
+check "record: empty build/web allowed (P5) exit" "0" "$rc"
+check "record: empty build/web round trip" "$(printf '%s\t\t' "$R_ARM")" "$(lb "$w" record-check "$w/e.json" arm64 "$SHA" --attempt 3)"
+rm -rf "$w"
+
+w="$(mktemp -d)"
+rw() { lb "$w" record-write "$w/x.json" "$@" >/dev/null 2>&1; echo "$?:$([ -e "$w/x.json" ] && echo file || echo none)"; }
+check "record-write refuses a bad recipe" "2:none" "$(rw 'snapcraft-zwave-js-ui-XYZ' "$B_ARM" "$W_ARM" arm64 "$SHA" 1 v1)"
+check "record-write refuses a build of another recipe" "2:none" "$(rw "$R_ARM" "$B_AMD" "$W_AMD" arm64 "$SHA" 1 v1)"
+check "record-write refuses a web URL that is not the build's" "2:none" "$(rw "$R_ARM" "$B_ARM" "$W_AMD" arm64 "$SHA" 1 v1)"
+check "record-write refuses a build without its web URL" "2:none" "$(rw "$R_ARM" "$B_ARM" "" arm64 "$SHA" 1 v1)"
+check "record-write refuses arch s390x" "2:none" "$(rw "$R_ARM" "$B_ARM" "$W_ARM" s390x "$SHA" 1 v1)"
+check "record-write refuses a 39-hex sha" "2:none" "$(rw "$R_ARM" "$B_ARM" "$W_ARM" arm64 "${SHA%a}" 1 v1)"
+check "record-write refuses attempt 0" "2:none" "$(rw "$R_ARM" "$B_ARM" "$W_ARM" arm64 "$SHA" 0 v1)"
+check "record-write refuses a newline-injected recipe" "2:none" "$(rw "$R_ARM"$'\nevil' "$B_ARM" "$W_ARM" arm64 "$SHA" 1 v1)"
+check "record-write refuses a newline-injected build" "2:none" "$(rw "$R_ARM" "$B_ARM"$'\nx' "$W_ARM" arm64 "$SHA" 1 v1)"
+check "record-write refuses a newline-injected sha" "2:none" "$(rw "$R_ARM" "$B_ARM" "$W_ARM" arm64 "$SHA"$'\nx' 1 v1)"
+rm -rf "$w"
+
+w="$(mktemp -d)"
+lb "$w" record-write "$w/rec.json" "$R_ARM" "$B_ARM" "$W_ARM" arm64 "$SHA" 1 v11.27.3
+rc_() { lb "$w" record-check "$@" > "$w/o" 2>&1; echo "$?:$(cat "$w/o")"; }
+check "record-check: wrong arch → exit 1" "1:" "$(rc_ "$w/rec.json" amd64 "$SHA")"
+check "record-check: wrong head sha → exit 1" "1:" "$(rc_ "$w/rec.json" arm64 "$(printf 'b%.0s' {1..40})")"
+check "record-check: --attempt 2 against attempt 1 → exit 1" "1:" "$(rc_ "$w/rec.json" arm64 "$SHA" --attempt 2)"
+check "record-check: --version v0 → exit 1" "1:" "$(rc_ "$w/rec.json" arm64 "$SHA" --version v0)"
+echo 'not json' > "$w/bad.json"
+check "record-check: non-JSON → exit 1" "1:" "$(rc_ "$w/bad.json" arm64 "$SHA")"
+check "record-check: missing file → exit 1" "1:" "$(rc_ "$w/none.json" arm64 "$SHA")"
+jq '.recipe="snapcraft-other-8a4e5d0572bee0bdc458a81c1211063f"' "$w/rec.json" > "$w/edit.json"
+check "record-check: hand-edited recipe → exit 1" "1:" "$(rc_ "$w/edit.json" arm64 "$SHA")"
+jq --arg r "$R_ARM"$'\nevil' '.recipe=$r' "$w/rec.json" > "$w/nl1.json"
+check "record-check rejects a newline-injected recipe" "1:" "$(rc_ "$w/nl1.json" arm64 "$SHA")"
+jq --arg u "$W_ARM"$'\nhttps://evil' '.web_link=$u' "$w/rec.json" > "$w/nl2.json"
+check "record-check rejects a newline-injected web_link" "1:" "$(rc_ "$w/nl2.json" arm64 "$SHA")"
+jq '.run_attempt="1"' "$w/rec.json" > "$w/str.json"
+check "record-check: run_attempt as a string → exit 1" "1:" "$(rc_ "$w/str.json" arm64 "$SHA")"
+rm -rf "$w"
+
+w="$(stub)"; lb "$w" collect "$B_ARM"$'\nhttps://evil' arm64 v11.27.3 "$w/out" >/dev/null 2>&1; rc=$?
+check "collect: newline-injected build URL → exit 2, no network" "2:0" "$rc:$(nlines "$w")"; rm -rf "$w"
+
+# queued-archs
+w="$(mktemp -d)"
+lb "$w" record-write "$w/lp-queued-amd64.json" "$R_AMD" "$B_AMD" "$W_AMD" amd64 "$SHA" 2 v1
+lb "$w" record-write "$w/lp-queued-arm64.json" "$R_ARM" "$B_ARM" "$W_ARM" arm64 "$SHA" 1 v1
+lb "$w" record-write "$w/lp-queued-armhf.json" "$R_ARM" "" "" armhf "$SHA" 2 v1
+out="$(lb "$w" queued-archs "$w" "$SHA" 2 armhf)"; rc=$?
+check "queued-archs ignores an older attempt" "amd64=$W_AMD" "$out"
+check "queued-archs exits 0" "0" "$rc"
+out="$(lb "$w" queued-archs "$w" "$SHA" 2 '')"
+check "queued-archs: empty web falls back to recipe page, sorted, comma-joined" "amd64=$W_AMD,armhf=$WEB/$R_ARM" "$out"
+out="$(lb "$w" queued-archs "$w" "$(printf 'b%.0s' {1..40})" 2 '')"
+check "queued-archs: other head sha → empty line" "" "$out"
+echo 'junk' > "$w/lp-queued-amd64.json"
+check "queued-archs: invalid record skipped" "armhf=$WEB/$R_ARM" "$(lb "$w" queued-archs "$w" "$SHA" 2 '')"
+rm -rf "$w"
+out="$(lb "$SCR" queued-archs "$SCR/nodir" "$SHA" 1 ''; echo "rc=$?")"
+check "queued-archs: missing dir → empty line, exit 0" "$(printf '\nrc=0')" "$out"
+
 # unknown subcommand
 bash "$LB" bogus >/dev/null 2>&1; rc=$?; check "unknown subcommand → exit 64" "64" "$rc"
 
