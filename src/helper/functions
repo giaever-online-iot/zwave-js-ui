@@ -171,6 +171,11 @@ function migrate_cookie_secure {
         if snapctl unset session.cookie-secure; then
             lprint "session.cookie-secure: now follows server.ssl (was the install-time copy)"
         fi
+    elif [ "$ssl" = true ] && [ "$cookie" = false ]; then
+        # the old install hook's copy of "ssl off", left behind when HTTPS was enabled later (W-1 Q1)
+        if snapctl unset session.cookie-secure; then
+            lprint "session.cookie-secure: now follows server.ssl (a stored false kept insecure cookies over HTTPS)"
+        fi
     fi
     : > "$marker" 2>/dev/null || true
     return 0
