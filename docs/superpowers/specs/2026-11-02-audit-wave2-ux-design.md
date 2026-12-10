@@ -151,14 +151,19 @@ Stop seeding `session.cookie-secure`. `env-wrapper`: when the key is empty,
 `USE_SECURE_COOKIE` follows effective HTTPS (ssl on and not force-disabled); when set, as
 today. `configure` rejects `session.cookie-secure=true` while `server.ssl=false`:
 `!! session.cookie-secure=true needs server.ssl=true (secure cookies only work over HTTPS) — or unset it: sudo snap unset zwave-js-ui session.cookie-secure`;
-`sanitize_config` unsets it in that combination on refresh. An explicit `false` with HTTPS on is a deliberate opt-out and is honoured. Catalog default
+`sanitize_config` unsets it in that combination on refresh. A `false` set explicitly after the migration below is still honoured (an opt-out of secure cookies over HTTPS). Catalog default
 becomes `(follows server.ssl)` (a placeholder like `(host time)`; the drift guard only checks
 keys with literal defaults); `help` shows the effective value for an unset key as
 `(follows server.ssl: true)`. Existing installs: `post-refresh` runs once (marker
 `$SNAP_COMMON/.cookie-secure-migrated`) and unsets `session.cookie-secure` when it equals
 `server.ssl` (the value the old install hook copied), so today's behaviour is unchanged and it
-follows HTTPS from then on; a value that differs from `server.ssl` was set on purpose and stays.
-**Why:** the one-time copy at install is what makes enabling HTTPS later insecure.
+follows HTTPS from then on; it also unsets it when `server.ssl=true` and `session.cookie-secure=false`
+(the install hook's copy of «ssl off», left behind when HTTPS was enabled later), so cookies
+follow HTTPS there too. The combination `server.ssl=false` with `session.cookie-secure=true` is
+left to `sanitize_config`.
+**Why:** the one-time copy at install is what makes enabling HTTPS later insecure. A stored
+`false` under HTTPS is mostly that copy, not a choice; anyone who wants insecure cookies over
+HTTPS can set it again after the refresh (Joachim, W-1 Q1, 2026-12-10).
 
 ### D7. Backup keys are validated (C14)
 `backup.target` must match `^[A-Za-z][A-Za-z0-9+.-]*://.+` (rule: `a duplicity URL like
