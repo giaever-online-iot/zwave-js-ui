@@ -97,6 +97,8 @@ check "gate reads report's missing through env" '${{ needs.report.outputs.missin
 # shellcheck disable=SC2016  # literal ${...} text of gate.sh, matched as written
 check "gate.sh names a real failure next to a queue (F1)" "1" \
   "$({ grep -cF 'Failed on Launchpad: ${failed//,/, } — a real build failure; it is retried by the same re-run.' "$GS" || true; })"
+check "gate.sh is executable in git (the step runs it directly)" "100755" \
+  "$(git -C "$HERE" ls-files -s -- gate.sh | cut -d' ' -f1)"
 check "gate step runs exactly gate.sh" ".github/scripts/gate.sh" \
   "$(yq '.jobs.gate.steps[] | select(.name == "Require a published build for build-affecting PRs") | .run' "$PB")"
 check "gate step env: five vars, today's values" "EVENT_NAME,BUILD,REPORT,QUEUED,MISSING" \

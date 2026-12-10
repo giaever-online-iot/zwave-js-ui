@@ -43,6 +43,10 @@ check "report failed, nothing queued: red" \
 check "report skipped, nothing queued: red" \
   "$(printf 'rc=1\n%s' "$(R_LINE skipped)")" \
   "$(run_gate EVENT_NAME=pull_request BUILD=true REPORT=skipped QUEUED= MISSING=)"
+# env unset: the step always sets all five, but unset must behave like empty (no unbound variable)
+out="$(env -i PATH="$PATH" EVENT_NAME=pull_request BUILD=true bash "$GATE" 2>&1)"; rc=$?
+check "REPORT/QUEUED/MISSING unset: red, plain line, no unbound variable" \
+  "$(printf 'rc=1\n%s' "$(R_LINE '')")" "$(printf 'rc=%s\n%s' "$rc" "$out")"
 
 if [ "$fail" -eq 0 ]; then echo "All gate tests passed."; else echo "Some gate tests FAILED."; fi
 exit "$fail"

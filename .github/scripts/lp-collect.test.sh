@@ -261,7 +261,7 @@ check "deadline passed before a state call: exit 0" "0" "$RC"
 # (b) it passes between the first and second PR: the first is handled, the second untouched
 w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"
 add_pr "$w" 267 "$SHA3" 222 "$SHA3" completed failure 1 "$REPO"
-clock "$w" 0 0 0 1000
+clock "$w" 0 0 0 0 1000
 run "$w"
 check "deadline between two PRs: first PR re-run" "#266: rerun (amd64=built)" "$(line 266)"
 check "deadline between two PRs: one POST" "1" "$(posts "$w")"
@@ -270,21 +270,28 @@ check "deadline between two PRs: second PR untouched" "0" "$(printf '%s\n' "$OUT
 check "deadline between two PRs: second PR never queried" "0" "$(grep -c 'head_sha=3333' "$w/gh.log")"
 check "deadline between two PRs: exit 0" "0" "$RC"
 
+# (a3) the deadline passes during the last state call: the PR is ready, but no POST follows
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 0 0 1000
+run "$w"
+check "deadline passed during the last state call: no POST" "0" "$(posts "$w")"
+check "deadline passed during the last state call: line" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"
+check "deadline passed during the last state call: exit 0" "0" "$RC"
+
 # (c) budget not reached: unchanged
-w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 479
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 419
 run "$w"
 check "budget not reached: re-run as before" "#266: rerun (amd64=built)" "$(line 266)"
 check "budget not reached: no deadline line" "0" "$(printf '%s\n' "$OUT" | grep -c '^deadline')"
 
-# (d) a bad budget falls back to 480 (clock 479 proceeds), a valid one is honoured
+# (d) a bad budget falls back to 420 (clock 419 proceeds), a valid one is honoured
 for bad in abc 0 -5 "1 2" 4.5 ""; do
-  w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 479
+  w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 419
   run "$w" LP_COLLECT_BUDGET_SECONDS="$bad"
-  check "bad budget [$bad] falls back to 480" "#266: rerun (amd64=built)" "$(line 266)"
+  check "bad budget [$bad] falls back to 420" "#266: rerun (amd64=built)" "$(line 266)"
 done
-w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 480
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 420
 run "$w"
-check "default budget is 480: 480 s elapsed is past it" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"
+check "default budget is 420: 420 s elapsed is past it" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"
 w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"; clock "$w" 0 100
 run "$w" LP_COLLECT_BUDGET_SECONDS=60
 check "LP_COLLECT_BUDGET_SECONDS=60 is honoured" "deadline: skip remaining PRs" "$(printf '%s\n' "$OUT" | grep '^deadline')"

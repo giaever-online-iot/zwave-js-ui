@@ -6,7 +6,7 @@
 #   #<N>: <rerun|skip|cap> (<reason>)
 # Env: REPO (owner/name, required), GH_TOKEN (for gh), LP_COLLECT_MAX_ATTEMPTS (10),
 #      WORKFLOW_FILE (pr-build-snap.yml), LP_BUILD (path of lp-build.sh),
-#      LP_COLLECT_BUDGET_SECONDS (480; overall deadline, checked before each PR and each state call;
+#      LP_COLLECT_BUDGET_SECONDS (420; overall deadline, checked before each PR, each state call and the re-run POST;
 #      past it the tick prints "deadline: skip remaining PRs" and ends green).
 # P7: never fails the job — an API error for one PR is a ::warning:: and the next PR goes on.
 set -uo pipefail
@@ -15,14 +15,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 LP_BUILD="${LP_BUILD:-$HERE/lp-build.sh}"
 MAX_ATTEMPTS="${LP_COLLECT_MAX_ATTEMPTS:-10}"
-BUDGET="${LP_COLLECT_BUDGET_SECONDS:-480}"
+BUDGET="${LP_COLLECT_BUDGET_SECONDS:-420}"
 WORKFLOW_FILE="${WORKFLOW_FILE:-pr-build-snap.yml}"
 POS_INT='^[1-9][0-9]*$'
 SHA_RE='^[0-9a-f]{40}$'
 
 if [ -z "${REPO-}" ]; then echo "lp-collect.sh: REPO is required" >&2; exit 2; fi
 [[ $MAX_ATTEMPTS =~ $POS_INT ]] || MAX_ATTEMPTS=10
-[[ $BUDGET =~ $POS_INT ]] || BUDGET=480
+[[ $BUDGET =~ $POS_INT ]] || BUDGET=420
 deadline=$(( $(date +%s) + BUDGET ))
 # P7: past the deadline the tick ends green; the next tick picks up the rest.
 out_of_time() { [ "$(date +%s)" -ge "$deadline" ] && { echo "deadline: skip remaining PRs"; return 0; }; return 1; }
@@ -116,6 +116,7 @@ while IFS=$'\037' read -r n pr_head pr_repo; do
   ghx api "repos/$REPO/pulls/$n" > "$pull" || { warn "$n" "could not re-read the pull request before re-running run $run_id"; continue; }
   now_head="$(jq -r '.head.sha // empty' < "$pull" 2>/dev/null)" || { warn "$n" "could not read the pull request before re-running run $run_id"; continue; }
   [ "$now_head" = "$run_head" ] || { say "$n" skip "head moved"; continue; }
+  out_of_time && exit 0   # deadline
   if ghx api -X POST "repos/$REPO/actions/runs/$run_id/rerun-failed-jobs" > /dev/null; then
     say "$n" rerun "$list"
   else
