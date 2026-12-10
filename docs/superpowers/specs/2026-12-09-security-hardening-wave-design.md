@@ -396,7 +396,7 @@ All new tests must fail on the code before the change (the plan mutation-checks 
 | D11 | `store-gateway-login.test.py`, `snap-create-track.test.py` | `login` called with `packages=[Package("zwave-js-ui","snap")]`, and without `packages` under `--unscoped`; `--check` scope lines for scoped / null / other package / absent, with the faked whoami |
 | D12 | `workflows.test.sh`, `tests/packaging_test.sh` | every `uses:` 40-hex + `# v` comment (mutation: one back to `@v7`); `renovate.json` extends `helpers:pinGitHubActionDigests` and has the grouped `github-actions` rule without `automerge` |
 | D13 | `tests/packaging_test.sh` | gum `source-commit` 40-hex, no `source-tag`; both Renovate regex managers match `snapcraft.yaml` |
-| D15 | `tests/packaging_test.sh` (only if built) | the chosen `minimumReleaseAge` on both rules |
+| D15 | `tests/packaging_test.sh` | `minimumReleaseAge` `"3 days"` on both rules; `automerge` true; majors still in zwave-js-ui's `matchUpdateTypes` |
 | D16 | `tests/packaging_test.sh` | README/CLAUDE.md phrases |
 
 The plan also runs Renovate's own validator (`npx --yes --package renovate -- renovate-config-validator`)

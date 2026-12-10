@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-09-security-hardening-wave-design.md` (approved; Q1 → option 1, Q2 → option 1, recorded 2026-12-10). Decisions are cited as «spec D<n>»; audit findings as «audit D<n>».
 
+**Dry run (2026-12-10, plan writer):** the code and tests of Tasks 2, 3, 5–9 and 11 were applied to a throwaway copy of #260's head (b3a8c4b) and run there: every new test fails on the old code, passes on the new code, and every mutation listed in those tasks makes its named assertion fail. Existing suites (`help`, `ui_nav`, `functions`) stayed green. The copy was then deleted; nothing of it is committed. Line numbers and helper names still get re-read on the merged main (Task 1).
+
 ## Global Constraints
 
 - One PR, branch `feat/w4-security-hardening` from `origin/main` **after #260 (W-1, `feat/audit-wave2-ux`) has merged**; one commit per spec decision, each with its test (spec D1). Joachim merges.
@@ -39,11 +41,11 @@
 
 | File | Change | Task |
 |---|---|---|
-| `src/helper/functions` | `secure_data_dirs`; `BACKUP_CRED_NAMES`, `backup_env_file`, `backup_cred_allowed`, `backup_env_set`, `backup_env_unset`; `migrate_backup_password` | 2, 5, 6, 8 |
+| `src/helper/functions` | `secure_data_dirs`; `BACKUP_CRED_NAMES`, `backup_env_file`, `backup_cred_allowed`, `_backup_env_rewrite`, `backup_env_set`, `backup_env_unset`, `backup_env_names` | 2, 5, 6 |
 | `src/hooks/install`, `post-refresh`, `configure` | call `secure_data_dirs`; `post-refresh` calls `migrate_backup_password` | 2, 8 |
 | `src/helper/env-wrapper` | `umask 077` before the final `exec` | 3 |
-| `src/bin/backup` | `load_backup_credentials`, `set-credential`, `unset-credential`, `credentials` status row, redacted target row + restore hint | 5, 6, 9 |
-| `src/helper/catalog` | `backup.target` password rule + description | 7 |
+| `src/bin/backup` | `load_backup_credentials`, `cmd_set_credential`, `cmd_unset_credential`, `credentials` status row, redacted target row + restore hint | 5, 6, 9 |
+| `src/helper/catalog` | `BACKUP_TARGET_PW_RE`, `backup.target` password rule + description; `BACKUP_PW_SPLIT_PY`, `migrate_backup_password` | 7, 8 |
 | `.github/workflows/pr-build-snap.yml`, `release-on-merge.yml` | `${{ }}` → `env:`; `meta` validation | 10 |
 | all six `.github/workflows/*.yml` | SHA-pinned `uses:` | 12 |
 | `.github/scripts/snap-release.sh` (+ `.test.sh`) | `is-release-version`, `is-arch-list` | 10 |
@@ -55,7 +57,9 @@
 | `tests/hooks_test.sh`, `env_wrapper_test.sh`, `backup_test.sh`, `catalog_test.sh`, `packaging_test.sh` | new assertions | 2–9, 12–15 |
 | `README.md`, `CLAUDE.md` | Security paragraph, new rules | 15 |
 
-**Placement deviation from the spec (for the reviewer):** spec D5 says the allowed-name list «sits in one place in `src/bin/backup`». The `post-refresh` migration (spec D8) must call the same writer, and hooks do not source `src/bin/backup`, so the list and the writer live in `src/helper/functions` (which `backup` sources). It is still one place.
+**Placement deviations from the spec (for the reviewer):**
+1. Spec D5 says the allowed-name list «sits in one place in `src/bin/backup`». The `post-refresh` migration (spec D8) must call the same writer, and hooks do not source `src/bin/backup`, so the list and the writer live in `src/helper/functions` (which `backup` sources). It is still one place.
+2. Spec D8 puts `migrate_backup_password` in `src/helper/functions`. The plan puts it in `src/helper/catalog`, beside `sanitize_config` and the password regex it shares with the validator (spec D7), so the regex lives in one file; `catalog_test.sh` sources `catalog` alone, so the regex cannot sit in `functions`. `post-refresh` sources both files.
 
 ---
 
@@ -108,14 +112,14 @@ Expected: `OK` from each. (`.venv-store` is gitignored; check with `git check-ig
 ### Task 2: `secure_data_dirs` in the hooks (spec D2)
 
 **Files:**
-- Modify: `src/helper/functions` (new function, next to `migrate_session_secret`)
+- Modify: `src/helper/functions` (new function, appended after the existing helpers)
 - Modify: `src/hooks/install`, `src/hooks/post-refresh`, `src/hooks/configure`
 - Test: `tests/hooks_test.sh`
 
 **Interfaces:**
-- Produces: `secure_data_dirs` — no args; for each of `$SNAP_DATA`, `$SNAP_COMMON` that is set, is a directory and whose `stat -c %a` is not `700`: `chmod 700` it and `lprint "<dir>: now owner-only"`; on a failed chmod, `lprint "could not make <dir> owner-only — other local accounts may read settings.json"`; always returns 0. Never recursive.
+- Produces: `secure_data_dirs` (no args, always rc 0), used by the three hooks.
 
-- [ ] **Step 1: Write the failing tests** (append to `tests/hooks_test.sh`, before its `finish`)
+- [ ] **Step 1: Write the failing tests** (in `tests/hooks_test.sh`, before its final `finish`)
 
 ```bash
 # D2: the hooks make SNAP_DATA and SNAP_COMMON owner-only (never recursive; never fail)
@@ -132,7 +136,7 @@ reset_state "${VALID[@]}"; run_hook configure   # already 700 from M2
 assert_not_contains "$(cat "$LOGGER_LOG")" "owner-only" "M3: already 700 -> no log line"
 mkdir -p "$SNAP_DATA/sub"; /usr/bin/chmod 755 "$SNAP_DATA/sub"; reset_state "${VALID[@]}"; loosen; run_hook configure
 assert_eq "$(stat -c %a "$SNAP_DATA/sub")" "755" "M4: not recursive"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/chmod"; chmod +x "$T/bin/chmod"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/chmod"; /usr/bin/chmod +x "$T/bin/chmod"
 reset_state "${VALID[@]}"; loosen; run_hook post-refresh; assert_status "$?" 0 "M5: chmod fails -> post-refresh rc 0"
 assert_contains "$(cat "$LOGGER_LOG")" "could not make $SNAP_DATA owner-only — other local accounts may read settings.json" "M5: failure logged"
 reset_state "${VALID[@]}"; loosen; run_hook install; assert_status "$?" 0 "M5: chmod fails -> install rc 0 (set -e hook)"
@@ -143,23 +147,44 @@ rm -f "$T/bin/chmod"
 - [ ] **Step 2: Run to see it fail**
 
 Run: `bash tests/hooks_test.sh 2>&1 | grep -E 'FAIL|passed'`
-Expected: FAIL lines for M1 (modes `755 755`), M2, M5; `secure_data_dirs: command not found` for M6.
+Expected (dry run on #260 b3a8c4b): `FAIL` for M1 (×6), M2, M5, M6 (`secure_data_dirs: command not found`). M3 and M4 already hold today; they guard the change.
 
-- [ ] **Step 3: Implement**
+- [ ] **Step 3: Implement** — append to `src/helper/functions`:
 
-`secure_data_dirs` in `src/helper/functions` per the Interfaces block (`function name {` style, like its neighbours). Calls:
-- `install`: on the line after `test_default_config`.
-- `post-refresh`: the first command after the two `source` lines.
-- `configure`: right after `source $SNAP/helper/catalog`, before `test_default_config` (so a rejected `snap set` still tightens). It must not trip `set -e`: the function returns 0 by construction.
+```bash
+# W-4 D2 (audit D10): make the two data directories owner-only. Directories only, never
+# recursive; never fails (a failing hook makes snapd undo the refresh): a denied chmod logs.
+function secure_data_dirs {
+    local d
+    for d in "${SNAP_DATA:-}" "${SNAP_COMMON:-}"; do
+        [ -n "${d}" ] && [ -d "${d}" ] || continue
+        [ "$(stat -c %a "${d}" 2>/dev/null)" = 700 ] && continue
+        if chmod 700 "${d}" 2>/dev/null; then
+            lprint "${d}: now owner-only"
+        else
+            lprint "could not make ${d} owner-only — other local accounts may read settings.json"
+        fi
+    done
+    return 0
+}
+```
+and call it:
+- `src/hooks/install`: a new line `secure_data_dirs` right after `test_default_config`.
+- `src/hooks/post-refresh`: `secure_data_dirs` as the first command after the two `source` lines (before the first `test_default_config`).
+- `src/hooks/configure`: right after `source $SNAP/helper/catalog`:
+  `secure_data_dirs   # before validation: a rejected snap set still tightens the modes (W-4 D2)`.
+  The hook runs under `set -e`; the function returns 0 by construction (every test in it sits in an `&&`/`||` list or an `if`).
 
-- [ ] **Step 4: Run to see it pass**
+- [ ] **Step 4: Run to see it pass** — `bash tests/hooks_test.sh | tail -1` → `… passed, 0 failed` (dry run: 128 passed, with Task 8's tests present).
 
-Run: `bash tests/hooks_test.sh | tail -1`
-Expected: `N passed, 0 failed`.
+- [ ] **Step 5: Mutation check** (restore after each; the suite passes again):
 
-- [ ] **Step 5: Mutation check**
-
-(a) Delete the `secure_data_dirs` call from `configure` → M1 configure and M2 FAIL. (b) Make the function `return 1` on a failed chmod → M5 install FAILs (set -e). (c) Change `chmod 700` to `chmod -R 700` → M4 FAILs. Restore after each; suite passes again.
+| Mutation | Fails |
+|---|---|
+| replace the `secure_data_dirs` call in `configure` with `true` | M2 (and M1 configure) |
+| add `; return 1` after the «could not make» `lprint` | M5 install (the `set -e` hook dies) |
+| `chmod 700` → `chmod -R 700` | M4 |
+| replace the `= 700 ] && continue` line with `:` | M3 |
 
 - [ ] **Step 6: Commit**
 
@@ -173,10 +198,10 @@ git commit -m "fix(hooks): make SNAP_DATA and SNAP_COMMON owner-only (W-4 D2, au
 ### Task 3: `umask 077` for the daemon and `exec` (spec D3)
 
 **Files:**
-- Modify: `src/helper/env-wrapper` (one line before the final `exec "${@}"`, after the `npm` `cd` block)
+- Modify: `src/helper/env-wrapper` (before the final `exec "${@}"`, after the `npm` `cd` block)
 - Test: `tests/env_wrapper_test.sh`
 
-- [ ] **Step 1: Write the failing test** (append before `finish`)
+- [ ] **Step 1: Write the failing test** (before `finish`)
 
 ```bash
 # D3: the daemon and exec write owner-only files
@@ -184,16 +209,18 @@ out="$( umask 022; bash "$ROOT/src/helper/env-wrapper" bash -c umask 2>/dev/null
 assert_eq "$out" "0077" "U1: exec'd command runs under umask 077"
 ```
 
-- [ ] **Step 2: Run to see it fail**
+- [ ] **Step 2: Run to see it fail** — `bash tests/env_wrapper_test.sh 2>&1 | grep -E 'U1|passed'` → `FAIL … U1`, actual `0022`.
 
-Run: `bash tests/env_wrapper_test.sh 2>&1 | grep -E 'U1|passed'`
-Expected: `FAIL … U1` with actual `0022`.
+- [ ] **Step 3: Implement** — immediately before `exec "${@}"`:
+```bash
+# W-4 D3: files ZUI writes outside the data dirs (backup.dir may be removable media) hold
+# the same secrets as settings.json.
+umask 077
+```
 
-- [ ] **Step 3: Implement** — add `umask 077` with a one-line comment («files ZUI writes outside the data dirs, e.g. backup.dir on removable media, hold the same secrets as settings.json») immediately before `exec "${@}"`.
+- [ ] **Step 4: Run to see it pass** — `… 0 failed` (dry run: 24 passed).
 
-- [ ] **Step 4: Run to see it pass** — `bash tests/env_wrapper_test.sh | tail -1` → `… 0 failed`.
-
-- [ ] **Step 5: Mutation check** — delete the `umask` line → U1 FAILs; restore.
+- [ ] **Step 5: Mutation check** — delete the `umask 077` line → U1 FAILs; restore.
 
 - [ ] **Step 6: Commit**
 
@@ -213,18 +240,15 @@ Dropped by the controller's ruling (W-4 decision 3, 2026-12-10): no non-live sna
 ### Task 5: `backup.env` loader (spec D5)
 
 **Files:**
-- Modify: `src/helper/functions` (credential constants and helpers)
+- Modify: `src/helper/functions` (credential constants and helpers, appended)
 - Modify: `src/bin/backup` (`load_backup_credentials` beside `setup_gdrive_env`; call in `main`)
 - Test: `tests/backup_test.sh`
 
 **Interfaces:**
-- Produces (in `src/helper/functions`):
-  - `BACKUP_CRED_NAMES="BACKEND_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_REGION AWS_ENDPOINT_URL"`
-  - `backup_env_file` → prints `$SNAP_COMMON/backup.env`
-  - `backup_cred_allowed <NAME>` → rc 0 iff NAME is a word of `BACKUP_CRED_NAMES`
-- Produces (in `src/bin/backup`): `load_backup_credentials` → rc 0 after exporting every allowed entry (or when the file is absent); rc 1 after `ui_err` when the file's owner uid (`stat -c %u`) differs from `id -u`. If `stat -c %a` allows group/other, `chmod 600` and `ui_warn "backup.env: tightened its mode to 600"` first. Parsing per line: blank or `#…` → skip; no `=` → `ui_warn "backup.env: skipped a line that is not NAME=value"`; name (text before the first `=`) not matching `^[A-Z][A-Z0-9_]*$` → `ui_warn "backup.env: skipped a line with an invalid name"`; well-formed but not allowed → `ui_warn "backup.env: skipped unknown name <NAME>"`; otherwise `export "NAME=<everything after the first =, literal>"`. The last line counts without a trailing newline. Never prints a value.
+- Produces (in `src/helper/functions`): `BACKUP_CRED_NAMES`, `backup_env_file`, `backup_cred_allowed <NAME>` (Task 6 and Task 8 use them).
+- Produces (in `src/bin/backup`): `load_backup_credentials` → rc 0 after exporting every allowed entry (or when the file is absent); rc 1 on a foreign owner.
 
-- [ ] **Step 1: Write the failing tests** (append to `tests/backup_test.sh`)
+- [ ] **Step 1: Write the failing tests** (in `tests/backup_test.sh`, before its final `finish`)
 
 ```bash
 # D5: backend credentials from $SNAP_COMMON/backup.env, parsed, never sourced
@@ -244,11 +268,9 @@ assert_not_contains "$out" "zzz" "K2: unknown value never printed"
 out="$( unset NOT_ALLOWED; load_backup_credentials >/dev/null 2>&1; printf '[%s]' "${NOT_ALLOWED:-}" )"; assert_eq "$out" "[]" "K2: unknown name not exported"
 chmod 644 "$BE"; out="$(load_backup_credentials 2>&1)"; assert_status "$?" 0 "K4: loose mode -> still loads"
 assert_eq "$(stat -c %a "$BE")" "600" "K4: mode tightened to 600"; assert_contains "$out" "tightened its mode to 600" "K4: logged"
-out="$( stat() { case "$*" in *%u*) echo 4242 ;; *) command stat "$@" ;; esac; }; load_backup_credentials 2>&1 )"; assert_status "$?" 1 "K5: foreign owner -> refuse"
+FOREIGN='stat() { case "$*" in *%u*) echo 4242 ;; *) command stat "$@" ;; esac; }'
+out="$( eval "$FOREIGN"; load_backup_credentials 2>&1 )"; assert_status "$?" 1 "K5: foreign owner -> refuse"
 rm -f "$BE"; load_backup_credentials >/dev/null 2>&1; assert_status "$?" 0 "K6: no file -> rc 0"
-```
-And through `main` (same file, after the block above; `$DUP_PY` points at a stub that records argv and env):
-```bash
 STUBPY="$SNAP_DATA/py"; DUPLOG="$SNAP_DATA/dup.log"
 printf '#!/usr/bin/env bash\nprintf "ARGV %%s\\n" "$*" >> "%s"; printf "ENV %%s\\n" "${BACKEND_PASSWORD:-}" >> "%s"\n' "$DUPLOG" "$DUPLOG" > "$STUBPY"; chmod +x "$STUBPY"
 mkdir -p "$SNAP_DATA/backups"; : > "$SNAP_DATA/backups/a.zip"
@@ -258,30 +280,78 @@ for sub in backup list; do
     assert_contains "$(cat "$DUPLOG")" "ENV SENTINEL-PW" "K7: $sub exports BACKEND_PASSWORD"
     assert_not_contains "$(grep '^ARGV' "$DUPLOG")" "SENTINEL-PW" "K7: $sub keeps it out of argv"
 done
-FOREIGN='stat() { case "$*" in *%u*) echo 4242 ;; *) command stat "$@" ;; esac; }'
 ( eval "$FOREIGN"; SNAPCTL_backup_target='sftp://u@h/x' main status ) >/dev/null 2>&1; assert_status "$?" 0 "K7: status does not load (or refuse) credentials"
 ( eval "$FOREIGN"; DUP_PY="$STUBPY" SNAPCTL_backup_target='sftp://u@h/x' SNAPCTL_backup_encrypt=false main backup ) >/dev/null 2>&1
 assert_status "$?" 1 "K8: foreign owner -> backup exits 1"; assert_contains "$(cat "$(last_run_file)")" "failed" "K8: backup.last records failed"
+rm -rf "$SNAP_DATA/backups" "$STUBPY" "$DUPLOG"
 ```
-(`DUP_PY` is a global set when `backup` is sourced; a prefix assignment on the `main` call overrides it for that call, as the existing `SNAPCTL_*` prefixes do.)
+(`DUP_PY` is a global set when `backup` is sourced; a prefix assignment on the `main` call overrides it for that call, as the file's existing `SNAPCTL_*` prefixes do.)
 
-- [ ] **Step 2: Run to see it fail**
+- [ ] **Step 2: Run to see it fail** — `bash tests/backup_test.sh 2>&1 | grep -E 'FAIL|passed'` → K1–K8 FAIL (`load_backup_credentials: command not found`; K7 finds no `ENV SENTINEL-PW`).
 
-Run: `bash tests/backup_test.sh 2>&1 | grep -E 'K[0-9]|passed'`
-Expected: `load_backup_credentials: command not found`; K7 `ENV SENTINEL-PW` FAILs.
+- [ ] **Step 3: Implement**
 
-- [ ] **Step 3: Implement** the Interfaces block. In `main`, the existing line becomes:
+Append to `src/helper/functions`:
 ```bash
-case "$sub" in backup|restore|list)
-    setup_gdrive_env || exit 1
-    load_backup_credentials || { [ "$sub" = backup ] && record_last_run failed 1; exit 1; } ;;
-esac
+# W-4 D5/D6 (audit D9): duplicity backend credentials live in a root-only file, one
+# NAME=value per line, parsed (never sourced). The value never travels in argv: writers
+# take it on stdin.
+BACKUP_CRED_NAMES="BACKEND_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_REGION AWS_ENDPOINT_URL"
+function backup_env_file { printf '%s' "${SNAP_COMMON}/backup.env"; }
+function backup_cred_allowed {   # <NAME> -> rc 0 iff NAME is one of BACKUP_CRED_NAMES
+    [ -n "${1:-}" ] || return 1
+    case " ${BACKUP_CRED_NAMES} " in *" ${1} "*) return 0 ;; esac
+    return 1
+}
 ```
-The parser reads with `while IFS= read -r line || [ -n "$line" ]`; it splits with `${line%%=*}` / `${line#*=}` (no `eval`, no `source`, no `declare` of anything but the checked name).
+In `src/bin/backup`, after `setup_gdrive_env`:
+```bash
+# W-4 D5: export the backend credentials in backup.env for duplicity. Parsed line by line,
+# never sourced or eval'd. Never prints a value: a malformed line may be the secret itself.
+load_backup_credentials() {
+    local f line name mode
+    f="$(backup_env_file)"
+    [ -e "$f" ] || return 0
+    if [ "$(stat -c %u "$f" 2>/dev/null)" != "$(id -u)" ]; then
+        ui_err "$f is not owned by $(id -un) — refusing to use it (fix: sudo chown root:root $f)."
+        return 1
+    fi
+    mode="$(stat -c %a "$f" 2>/dev/null)"
+    if [[ "$mode" =~ ^[0-7]+$ ]] && (( 8#$mode & 8#077 )); then
+        chmod 600 "$f" && ui_warn "backup.env: tightened its mode to 600"
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in ''|'#'*) continue ;; esac
+        case "$line" in *=*) ;; *) ui_warn "backup.env: skipped a line that is not NAME=value"; continue ;; esac
+        name="${line%%=*}"
+        if ! [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]]; then ui_warn "backup.env: skipped a line with an invalid name"; continue; fi
+        if ! backup_cred_allowed "$name"; then ui_warn "backup.env: skipped unknown name $name"; continue; fi
+        export "$name=${line#*=}"
+    done < "$f"
+    return 0
+}
+```
+In `main`, the line `case "$sub" in backup|restore|list) setup_gdrive_env || exit 1 ;; esac` becomes:
+```bash
+    case "$sub" in backup|restore|list)
+        setup_gdrive_env || exit 1
+        load_backup_credentials || { [ "$sub" = backup ] && record_last_run failed 1; exit 1; } ;;
+    esac
+```
+`status` is deliberately not in the list: it must stay inspectable (it reads names only, Task 6).
 
 - [ ] **Step 4: Run to see it pass** — `bash tests/backup_test.sh | tail -1` → `… 0 failed`.
 
-- [ ] **Step 5: Mutation check** — (a) replace the parser with `set -a; source "$f"; set +a` → K1 and K3 FAIL; (b) drop the owner check → K5/K8 FAIL; (c) drop the `backup_cred_allowed` check → K2 FAILs. Restore.
+- [ ] **Step 5: Mutation check** (restore after each):
+
+| Mutation | Fails |
+|---|---|
+| replace the `while` loop with `set -a; source "$f"; set +a` | K1, K3 |
+| `if [ "$(stat -c %u …)" != "$(id -u)" ]` → `if false` | K5, K8 |
+| `if ! backup_cred_allowed "$name"` → `if false` | K2 |
+| `chmod 600 "$f" && ui_warn` → `true && ui_warn` | K4 (mode stays 644) |
+| `[ -e "$f" ] \|\| return 0` → `\|\| return 1` | K6 |
+| add `status` to the `backup\|restore\|list` case | K7 «status does not load» |
 
 - [ ] **Step 6: Commit**
 
@@ -295,29 +365,15 @@ git commit -m "feat(backup): load backend credentials from a root-only backup.en
 ### Task 6: `set-credential` / `unset-credential` and the status row (spec D6)
 
 **Files:**
-- Modify: `src/helper/functions` (writer)
-- Modify: `src/bin/backup` (`parse_sub`, `usage`, `main`, `cmd_status`)
+- Modify: `src/helper/functions` (writer, appended after Task 5's constants)
+- Modify: `src/bin/backup` (`usage`, `parse_sub`, `main`, `cmd_status`, two new commands)
 - Test: `tests/backup_test.sh`
 
 **Interfaces:**
 - Consumes: `BACKUP_CRED_NAMES`, `backup_env_file`, `backup_cred_allowed` (Task 5).
-- Produces (in `src/helper/functions`):
-  - `backup_env_set <NAME>` — value read as ONE line from stdin (never an argument); refuses (rc 1) a name not allowed, an empty value, or a value with CR; writes atomically: `mktemp "$SNAP_COMMON/.backup.env.XXXXXX"` under `umask 077`, the file's other lines copied (every line not starting `NAME=`), `NAME=value` appended, `chmod 600`, `mv -f` onto `backup_env_file`; rc 1 and the temp file removed on any failure.
-  - `backup_env_unset <NAME>` — same atomic rewrite without that name's lines; rc 0 when the file or the name is absent.
-  - `backup_env_names` — the allowed names present in the file, space-separated, in file order; empty if none.
-- Produces (in `src/bin/backup`): subcommands `set-credential <NAME>` and `unset-credential <NAME>` (both after `require_root`); `cmd_status` row `credentials` = `backup_env_names` or `(none)`, placed right after `target`.
+- Produces: `backup_env_set <NAME>` (value = one line on stdin), `backup_env_unset <NAME>`, `backup_env_names`. Task 8's migration calls `backup_env_set BACKEND_PASSWORD`.
 
-Exact copy:
-- unknown name: `ui_err "Unknown credential <NAME>. Allowed: BACKEND_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_REGION AWS_ENDPOINT_URL"`
-- `FTP_PASSWORD`: `ui_err "Use BACKEND_PASSWORD: duplicity reads it first and deprecates FTP_PASSWORD."`
-- prompt: `ui_input --password "Value for <NAME>"`; nothing read → `ui_err "No value read — type it at the prompt or pipe it: printf '%s\n' \"\$pw\" | sudo ${SNAP_NAME}.backup set-credential <NAME>"`
-- success: `ui_ok "<NAME> stored in \$SNAP_COMMON/backup.env (root only)."` / `ui_ok "<NAME> removed."`
-- usage lines (in `usage`, after `export-key`):
-  `  set-credential <NAME>    store a backend credential (prompted, or one line on stdin) in a root-only file (sudo)`
-  `  unset-credential <NAME>  remove it (sudo)`
-  and the first line's subcommand list gains `| set-credential <NAME> | unset-credential <NAME>`.
-
-- [ ] **Step 1: Write the failing tests**
+- [ ] **Step 1: Write the failing tests** (after Task 5's block)
 
 ```bash
 # D6: set-credential / unset-credential write backup.env atomically; status lists names only
@@ -325,29 +381,115 @@ rm -f "$BE"
 printf '%s\n' 'pw with = and #' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1; assert_status "$?" 0 "W1: set via stdin"
 assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=pw with = and #" "W1: line written literally"; assert_eq "$(stat -c %a "$BE")" "600" "W1: 0600"
 printf 'AKIA\n' | ( main set-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1
-printf 'new\n' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1
-assert_eq "$(cat "$BE")" $'AWS_ACCESS_KEY_ID=AKIA\nBACKEND_PASSWORD=new' "W2: replace keeps other lines"
+printf 'NEWSENTINEL\n' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1
+assert_eq "$(cat "$BE")" $'AWS_ACCESS_KEY_ID=AKIA\nBACKEND_PASSWORD=NEWSENTINEL' "W2: replace keeps other lines"
 out="$(printf 'x\n' | ( main set-credential FTP_PASSWORD ) 2>&1)"; assert_status "$?" 1 "W3: FTP_PASSWORD refused"; assert_contains "$out" "Use BACKEND_PASSWORD" "W3: hint"
 out="$(printf 'x\n' | ( main set-credential EVIL ) 2>&1)"; assert_status "$?" 1 "W3: unknown name refused"; assert_contains "$out" "Allowed: BACKEND_PASSWORD" "W3: lists names"
+assert_not_contains "$out" "EVIL" "W3: the refused name is not echoed (it may be a misplaced password)"
 before="$(cat "$BE")"
 printf '\n' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1; assert_status "$?" 1 "W4: empty value refused"
 ( main set-credential BACKEND_PASSWORD ) </dev/null >/dev/null 2>&1; assert_status "$?" 1 "W4: closed stdin refused"
+printf '\n' | backup_env_set BACKEND_PASSWORD; assert_status "$?" 1 "W4: the writer itself refuses an empty value (post-refresh calls it directly)"
 assert_eq "$(cat "$BE")" "$before" "W4: file unchanged after refusals"
-( main unset-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1; assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=new" "W5: unset removes one line"
+( main unset-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1; assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=NEWSENTINEL" "W5: unset removes one line"
 ( main unset-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1; assert_status "$?" 0 "W5: unset of an absent name -> rc 0"
-out="$(cmd_status 2>&1)"; assert_contains "$out" "BACKEND_PASSWORD" "W6: status lists the name"; assert_not_contains "$out" "new" "W6: never the value"
+out="$(cmd_status 2>&1)"; assert_contains "$out" "BACKEND_PASSWORD" "W6: status lists the name"; assert_not_contains "$out" "NEWSENTINEL" "W6: never the value"
+( mv() { return 1; }; printf 'x\n' | backup_env_set AWS_ACCESS_KEY_ID ); assert_status "$?" 1 "W7: failed rename -> rc 1"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=NEWSENTINEL" "W7: file unchanged after a failed rename"
+assert_eq "$(find "$SNAP_COMMON" -maxdepth 1 -name '.backup.env.*' | wc -l)" "0" "W7: no temp files left behind"
 rm -f "$BE"; assert_contains "$(cmd_status 2>&1)" "(none)" "W6: no file -> (none)"
-assert_eq "$(ls -A "$SNAP_COMMON" | grep -c '^\.backup\.env\.')" "0" "W7: no temp files left behind"
 ```
-(The file's default `snapctl` stub answers nothing for `services`, so the timer row reads `unknown`; that is fine here.)
+(The file's default `snapctl` stub answers nothing for `services`, so `cmd_status`'s timer row reads `unknown`; that is fine here.)
 
-- [ ] **Step 2: Run to see it fail** — `bash tests/backup_test.sh 2>&1 | grep -E 'W[0-9]|passed'` → `main` prints usage (`parse_sub` rc 2) → W1… FAIL.
+- [ ] **Step 2: Run to see it fail** — `main` prints usage (`parse_sub` rc 2) → W1–W7 FAIL.
 
-- [ ] **Step 3: Implement** the Interfaces block and copy.
+- [ ] **Step 3: Implement**
 
-- [ ] **Step 4: Run to see it pass** — `… 0 failed`.
+Append to `src/helper/functions`:
+```bash
+function _backup_env_rewrite {   # <NAME> <set|unset>; set reads the value as one line on stdin
+    local name="${1:-}" op="${2:-}" value="" f tmp
+    backup_cred_allowed "${name}" || return 1
+    if [ "${op}" = set ]; then
+        IFS= read -r value || [ -n "${value}" ] || return 1
+        [ -n "${value}" ] || return 1
+        case "${value}" in *$'\r'*) return 1 ;; esac
+    fi
+    f="$(backup_env_file)"
+    if [ "${op}" = unset ] && [ ! -e "${f}" ]; then return 0; fi
+    tmp="$(mktemp "${SNAP_COMMON}/.backup.env.XXXXXX" 2>/dev/null)" || return 1
+    # Subshell: its `exit 1` ends only the copy. printf is a builtin, so the value is in no argv.
+    if ( if [ -e "${f}" ]; then awk -v p="${name}=" 'index($0, p) != 1' "${f}" || exit 1; fi
+         if [ "${op}" = set ]; then printf '%s=%s\n' "${name}" "${value}"; fi ) > "${tmp}" 2>/dev/null \
+       && chmod 600 "${tmp}" && mv -f "${tmp}" "${f}"; then
+        return 0
+    fi
+    rm -f "${tmp}"
+    return 1
+}
+function backup_env_set   { _backup_env_rewrite "${1:-}" set; }
+function backup_env_unset { _backup_env_rewrite "${1:-}" unset; }
 
-- [ ] **Step 5: Mutation check** — (a) write with `>>` instead of the temp-file copy → W2 FAILs; (b) drop the empty-value refusal → W4 FAILs; (c) print the value in `cmd_status` → W6 FAILs. Restore.
+function backup_env_names {   # the allowed names present in backup.env, space-separated, in file order
+    local f line out=""
+    f="$(backup_env_file)"
+    [ -r "${f}" ] || return 0
+    while IFS= read -r line || [ -n "${line}" ]; do
+        case "${line}" in *=*) backup_cred_allowed "${line%%=*}" && out="${out:+${out} }${line%%=*}" ;; esac
+    done < "${f}"
+    printf '%s' "${out}"
+}
+```
+(`mktemp` creates the file 0600; awk copies every line not starting `NAME=`, so a replaced name moves to the end.)
+
+In `src/bin/backup`, after `load_backup_credentials`:
+```bash
+# W-4 D6: the value is prompted (or one line of stdin), never an argument. The name is not
+# echoed back on a refusal: a mistyped command may carry the password in its place.
+cmd_set_credential() {
+    local name="${1:-}" value
+    if [ "$name" = FTP_PASSWORD ]; then ui_err "Use BACKEND_PASSWORD: duplicity reads it first and deprecates FTP_PASSWORD."; return 1; fi
+    backup_cred_allowed "$name" || { ui_err "Unknown credential name. Allowed: $BACKUP_CRED_NAMES"; return 1; }
+    if ! value="$(ui_input --password "Value for $name")" || [ -z "$value" ]; then
+        ui_err "No value read — type it at the prompt or pipe it: printf '%s\n' \"\$pw\" | sudo ${SNAP_NAME}.backup set-credential $name"
+        return 1
+    fi
+    printf '%s\n' "$value" | backup_env_set "$name" || { ui_err "Could not store $name in $(backup_env_file) (a value is one line)."; return 1; }
+    ui_ok "$name stored in \$SNAP_COMMON/backup.env (root only)."
+}
+
+cmd_unset_credential() {
+    local name="${1:-}"
+    backup_cred_allowed "$name" || { ui_err "Unknown credential name. Allowed: $BACKUP_CRED_NAMES"; return 1; }
+    backup_env_unset "$name" || { ui_err "Could not rewrite $(backup_env_file)."; return 1; }
+    ui_ok "$name removed."
+}
+```
+(`ui_input --password` reads one line of piped stdin when there is no terminal, and gum's prompt otherwise; neither puts the value in argv.)
+
+Dispatch and usage, in `src/bin/backup`:
+- `usage`: the first line's list gains ` | set-credential <NAME> | unset-credential <NAME>` before `]`; after the `export-key` line add
+  ```
+    set-credential <NAME>    store a backend credential (prompted, or one line on stdin) in a root-only file (sudo)
+    unset-credential <NAME>  remove it (sudo)
+  ```
+- `parse_sub`: after `export-key) echo export-key ;;` add `set-credential)   echo set-credential ;;` and `unset-credential) echo unset-credential ;;`.
+- `main`'s final `case`: after `export-key) cmd_export_key ;;` add `set-credential)   cmd_set_credential "${2:-}" ;;` and `unset-credential) cmd_unset_credential "${2:-}" ;;` (both run after `require_root`).
+- `cmd_status`: after the `"target"` row add
+  `        "credentials"                "$(n="$(backup_env_names)"; printf '%s' "${n:-(none)}")" \`
+
+- [ ] **Step 4: Run to see it pass** — `… 0 failed` (dry run: backup 205 passed with Tasks 5, 6, 9).
+
+- [ ] **Step 5: Mutation check** (restore after each):
+
+| Mutation | Fails |
+|---|---|
+| write with `>> "${f}"` instead of the temp-file copy + `mv` | W2 |
+| delete `[ -n "${value}" ] \|\| return 1` in the writer | W4 «the writer itself refuses» (the command's own check still passes the `main` cases) |
+| status row prints `$(cat "$(backup_env_file)")` | W6 «never the value» |
+| awk filter `'index($0, p) != 1'` → `'1'` (unset removes nothing) | W5 |
+| delete the `rm -f "${tmp}"` before the final `return 1` | W7 «no temp files» |
+| the unknown-name message says `Unknown credential $name` | W3 «not echoed» |
 
 - [ ] **Step 6: Commit**
 
@@ -361,14 +503,13 @@ git commit -m "feat(backup): set-credential/unset-credential and a credentials s
 ### Task 7: `backup.target` refuses a password (spec D7)
 
 **Files:**
-- Modify: `src/helper/catalog` (`validate_config`'s `backup.target` branch; the catalog row's description)
+- Modify: `src/helper/catalog` (a regex constant, `validate_config`'s `backup.target` branch, the row's description)
 - Test: `tests/catalog_test.sh`
 
 **Interfaces:**
-- Produces: `validate_config backup.target <v>` → rc 1 and exactly `!! backup.target must not contain a password — set the URL without it and store the password with: sudo ${SNAP_NAME:-zwave-js-ui}.backup set-credential BACKEND_PASSWORD` when `<v>` matches `^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@` (the pattern held in a variable for `[[ =~ ]]`). This check runs **before** the URL-shape check. The URL-shape message, when the value contains `@`, shows `<redacted>@${val##*@}` instead of the raw value.
-- Catalog description: `Duplicity target URL, no password (see backup set-credential)`.
+- Produces: `BACKUP_TARGET_PW_RE` in `src/helper/catalog` (Task 8's migration uses it).
 
-- [ ] **Step 1: Write the failing tests** (append to `tests/catalog_test.sh`)
+- [ ] **Step 1: Write the failing tests** (before `finish`)
 
 ```bash
 # D7: a password in backup.target is refused, and never echoed
@@ -384,13 +525,40 @@ assert_not_contains "$out" "SENTINEL" "T3: malformed URL's userinfo not echoed"
 assert_eq "$(catalog_field backup.target 4)" "Duplicity target URL, no password (see backup set-credential)" "T4: description"
 ```
 
-- [ ] **Step 2: Run to see it fail** — `bash tests/catalog_test.sh 2>&1 | grep -E 'T[0-9]|passed'` → T1 (accepted today), T3, T4 FAIL.
+- [ ] **Step 2: Run to see it fail** — `bash tests/catalog_test.sh 2>&1 | grep -E 'T[0-9]|passed'` → T1 (×8), T3, T4 FAIL; T2 holds today and guards the change.
 
-- [ ] **Step 3: Implement** per Interfaces.
+- [ ] **Step 3: Implement** in `src/helper/catalog`:
 
-- [ ] **Step 4: Run to see it pass**, plus `bash tests/help_test.sh && bash tests/ui_nav_test.sh` (they render the catalog description) → `… 0 failed`. Update an assertion there only if it pins the old description text, and say so in the commit body.
+Above `validate_config`:
+```bash
+# A password in a URL's authority (scheme://user:PASSWORD@host…). W-4 D7/D8.
+BACKUP_TARGET_PW_RE='^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@'
+```
+The `backup.target)` branch becomes:
+```bash
+		backup.target)
+			# W-4 D7: a password in the authority is refused, and the value is never echoed
+			# (snap set errors stay in snapd's change log).
+			if [[ "$val" =~ $BACKUP_TARGET_PW_RE ]]; then
+				echo "!! $key must not contain a password — set the URL without it and store the password with: sudo ${SNAP_NAME:-zwave-js-ui}.backup set-credential BACKEND_PASSWORD" >&2
+				return 1
+			fi
+			local shown="$val"
+			case "$val" in *@*) shown="<redacted>@${val##*@}" ;; esac
+			[[ "$val" =~ ^[A-Za-z][A-Za-z0-9+.-]*://.+ ]] || { echo "!! $key must be a duplicity URL like sftp://user@nas/zui, s3://bucket/path or file:///mnt/usb/zui, got $shown" >&2; return 1; }
+			;;
+```
+The catalog row's description becomes `Duplicity target URL, no password (see backup set-credential)`.
 
-- [ ] **Step 5: Mutation check** — (a) move the password check after the shape check → T1 still passes but swap the shape message back to `got $val` → T3 FAILs; (b) drop the password check → T1 FAILs. Restore.
+- [ ] **Step 4: Run to see it pass**, plus `bash tests/help_test.sh && bash tests/ui_nav_test.sh` (they render the catalog; both passed unchanged in the dry run) → `… 0 failed`.
+
+- [ ] **Step 5: Mutation check** (restore after each):
+
+| Mutation | Fails |
+|---|---|
+| `if [[ "$val" =~ $BACKUP_TARGET_PW_RE ]]` → `if false` | T1 |
+| revert the shape message to `got $val` | T3 |
+| `BACKUP_TARGET_PW_RE='^[A-Za-z][A-Za-z0-9+.-]*://[^/]*@'` (any userinfo) | T2 (`sftp://u@h:22/x` refused) |
 
 - [ ] **Step 6: Commit**
 
@@ -404,30 +572,19 @@ git commit -m "fix(catalog): refuse a password in backup.target, never echo it (
 ### Task 8: `post-refresh` moves an existing URL password (spec D8)
 
 **Files:**
-- Modify: `src/helper/functions` (`migrate_backup_password`)
-- Modify: `src/hooks/post-refresh` (call after the first `test_default_config`, before `sanitize_config`)
+- Modify: `src/helper/catalog` (`BACKUP_PW_SPLIT_PY`, `migrate_backup_password`, beside `sanitize_config`)
+- Modify: `src/hooks/post-refresh`
 - Test: `tests/hooks_test.sh`
 
 **Interfaces:**
-- Consumes: `backup_env_set` (Task 6), `validate_config` rule (Task 7).
-- Produces: `migrate_backup_password` — no args, always rc 0. Reads `snapctl get backup.target`; if it does not match the Task 7 pattern, returns 0 silently. Otherwise runs `"$SNAP/usr/bin/python3" -I -c "$PY"` with the URL on **stdin**; on rc 0 it reads two lines (URL without password, decoded password), pipes the password with `printf '%s\n'` into `backup_env_set BACKEND_PASSWORD`, then `snapctl set backup.target=<URL without password>`, then `lprint "backup.target: moved its password into \$SNAP_COMMON/backup.env (BACKEND_PASSWORD)"`. Any failure: `lprint "backup.target: could not move its password into backup.env; the target is left as it is"` and return 0 (the following `sanitize_config` then removes it and logs that).
+- Consumes: `BACKUP_TARGET_PW_RE` (Task 7, same file), `backup_env_set` (Task 6), `lprint`.
+- Produces: `migrate_backup_password` (no args, always rc 0).
 
-The Python (exact; the split is what duplicity's `urllib.parse` sees):
-```python
-import sys, urllib.parse as u
-p = u.urlsplit(sys.stdin.readline().rstrip("\n"))
-if p.password is None: sys.exit(3)
-pw = u.unquote(p.password)
-if not pw or "\n" in pw or "\r" in pw: sys.exit(4)
-userinfo, _, host = p.netloc.rpartition("@")
-user = userinfo.partition(":")[0]
-print(u.urlunsplit((p.scheme, (user + "@" if user else "") + host, p.path, p.query, p.fragment)))
-print(pw)
-```
+**Placement:** spec D8 names `src/helper/functions`; the plan puts the function in `src/helper/catalog`, beside `sanitize_config` and the regex it shares with the validator, so that regex lives in one file. `catalog_test.sh` sources `catalog` alone, so the regex cannot live in `functions`. `post-refresh` sources both files, as it does for `sanitize_config`.
 
-- [ ] **Step 1: Write the failing tests** (append to `tests/hooks_test.sh`)
+- [ ] **Step 1: Write the failing tests** (in `tests/hooks_test.sh`, after Task 2's block)
 
-The hooks run with `SNAP=$ROOT/src`, which has no `usr/bin/python3`; give these runs a SNAP that does:
+The hooks run with `SNAP=$ROOT/src`, which has no `usr/bin/python3`; these runs get a SNAP that does:
 ```bash
 # D8: post-refresh moves a URL password into backup.env before sanitize_config
 FS="$T/snap"; mkdir -p "$FS/usr/bin"; ln -sfn "$ROOT/src/helper" "$FS/helper"; ln -sf "$(command -v python3)" "$FS/usr/bin/python3"
@@ -438,7 +595,7 @@ assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@SENT:x" "B1: decoded password (with
 assert_not_contains "$(cat "$LOGGER_LOG" "$SNAPCTL_LOG" "$T/stdout" "$T/stderr")" "SENT" "B1: never in syslog, snapctl argv or output"
 assert_contains "$(cat "$LOGGER_LOG")" "moved its password into" "B1: logged"
 : > "$SNAPCTL_LOG"; : > "$LOGGER_LOG"; SNAP="$FS" run_hook post-refresh
-assert_not_contains "$(cat "$LOGGER_LOG")" "moved its password" "B2: second run is a no-op"; assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@SENT:x" "B2: file unchanged"
+assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B2: second run is a no-op (no moved/could-not line)"; assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@SENT:x" "B2: file unchanged"
 printf 'BACKEND_PASSWORD=old\nAWS_DEFAULT_REGION=eu\n' > "$BE"; chmod 600 "$BE"
 reset_state "${VALID[@]}" 'backup.target=sftp://u:new@h/x'; SNAP="$FS" run_hook post-refresh
 assert_eq "$(cat "$BE")" $'AWS_DEFAULT_REGION=eu\nBACKEND_PASSWORD=new' "B3: existing BACKEND_PASSWORD replaced, other lines kept"
@@ -449,23 +606,69 @@ assert_not_contains "$(cat "$LOGGER_LOG" "$SNAPCTL_LOG")" "SENT" "B4: never logg
 rm -f "$BE"; printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/mktemp"; chmod +x "$T/bin/mktemp"   # the writer's temp file cannot be made
 reset_state "${VALID[@]}" 'backup.target=sftp://u:SENT@h/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B5: write failure -> rc 0"
 rm -f "$T/bin/mktemp"; assert_contains "$(cat "$LOGGER_LOG")" "could not move its password" "B5: logged"
-assert_not_contains "$(cat "$SNAPCTL_LOG")" "set backup.target" "B5: target not rewritten when the password was not stored"
+assert_eq "$(grep -c '^set backup.target' "$SNAPCTL_LOG")" "0" "B5: target not rewritten when the password was not stored"
 reset_state "${VALID[@]}" 'backup.target=sftp://u@h/x'; SNAP="$FS" run_hook post-refresh; assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@h/x" "B6: no password -> untouched"
+assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B6: and nothing logged"
 ```
-(A failed `chmod` cannot inject B5: `secure_data_dirs` runs first and would re-open the directory. No other post-refresh step calls `mktemp` — checked on #260's `functions`/`catalog`.)
+(B5 injects the write failure with a failing `mktemp` on `PATH`. A failed `chmod` cannot do it: `secure_data_dirs` runs first and would re-open the directory. No other post-refresh step calls `mktemp`; checked on #260's `functions`/`catalog`. B5's `grep -c '^set backup.target'`: the fixture logs `unset backup.target` when `sanitize_config` removes the target, which a substring check would match.)
 
-- [ ] **Step 2: Run to see it fail** — `bash tests/hooks_test.sh 2>&1 | grep -E 'B[0-9]|passed'` → B1 FAILs (target removed by `sanitize_config`, no file).
+- [ ] **Step 2: Run to see it fail** — `bash tests/hooks_test.sh 2>&1 | grep -E 'B[0-9]|passed'` → B1 (×4), B2, B3, B4 (×2), B5 FAIL (the target is removed by `sanitize_config`, no file). B6 holds today.
 
-- [ ] **Step 3: Implement** per Interfaces; `post-refresh` order becomes `secure_data_dirs`, `test_default_config`, `migrate_backup_password`, `sanitize_config`, `test_default_config`, … (rest unchanged).
+- [ ] **Step 3: Implement** in `src/helper/catalog`, after `sanitize_config`:
+```bash
+# W-4 D8: split a URL read on stdin into "<URL without the password>\n<decoded password>".
+# rc 3: no password; rc 4: a password backup.env cannot hold (empty, CR or LF). urllib.parse
+# is what duplicity parses the URL with.
+BACKUP_PW_SPLIT_PY='import sys, urllib.parse as u
+p = u.urlsplit(sys.stdin.readline().rstrip("\n"))
+if p.password is None: sys.exit(3)
+pw = u.unquote(p.password)
+if not pw or "\n" in pw or "\r" in pw: sys.exit(4)
+userinfo, _, host = p.netloc.rpartition("@")
+user = userinfo.partition(":")[0]
+print(u.urlunsplit((p.scheme, (user + "@" if user else "") + host, p.path, p.query, p.fragment)))
+print(pw)'
 
-- [ ] **Step 4: Run to see it pass** — `… 0 failed`.
+migrate_backup_password() {   # post-refresh, BEFORE sanitize_config (D7 would make it delete the target)
+	# Moves a backup.target password into backup.env as BACKEND_PASSWORD. Never fails the hook;
+	# the password is never in argv or a log: the URL reaches python on stdin, the password
+	# comes back on stdout and reaches backup_env_set on stdin (printf is a builtin). Python's
+	# stderr goes to /dev/null: a traceback could quote the input line.
+	local target out rc
+	target="$(snapctl get backup.target 2>/dev/null)"
+	[[ "$target" =~ $BACKUP_TARGET_PW_RE ]] || return 0
+	out="$(printf '%s\n' "$target" | "$SNAP/usr/bin/python3" -I -c "$BACKUP_PW_SPLIT_PY" 2>/dev/null)"
+	rc=$?
+	if [ "$rc" -eq 0 ] && [ "$out" != "${out#*$'\n'}" ] \
+		&& printf '%s\n' "${out#*$'\n'}" | backup_env_set BACKEND_PASSWORD \
+		&& snapctl set "backup.target=${out%%$'\n'*}"; then
+		lprint "backup.target: moved its password into \$SNAP_COMMON/backup.env (BACKEND_PASSWORD)"
+	else
+		lprint "backup.target: could not move its password into backup.env; the target is left as it is"
+	fi
+	return 0
+}
+```
+How the pieces keep the secret out of argv: `printf` is a bash builtin (no process, no argv); python's argv holds only `-I -c <the script>`; `$(…)` captures stdout into a local; line 1 (`${out%%$'\n'*}`) is the URL without the password, the only value that reaches `snapctl`'s argv; line 2 (`${out#*$'\n'}`) is the password, piped by the builtin into `backup_env_set`. `$rc` is the pipeline's last command, python. The password is stored **before** the target is rewritten, so a failed write leaves the target as it was.
 
-- [ ] **Step 5: Mutation check** — (a) move the call after `sanitize_config` → B1 FAILs (target gone); (b) drop the `\n` refusal in the Python → B4 FAILs (file written); (c) `snapctl set` before `backup_env_set` succeeds → B5 FAILs. Restore.
+`src/hooks/post-refresh` becomes, from the top: `secure_data_dirs`, `test_default_config`, `migrate_backup_password`, then the existing comment, `sanitize_config`, `test_default_config`, … (rest unchanged).
+
+- [ ] **Step 4: Run to see it pass** — `… 0 failed` (dry run: hooks 128 passed with Task 2's tests).
+
+- [ ] **Step 5: Mutation check** (restore after each):
+
+| Mutation | Fails |
+|---|---|
+| move the call after `sanitize_config` | B1 (target gone) |
+| Python: `if not pw: sys.exit(4)` (drop the CR/LF refusal) | B4 |
+| `snapctl set` before `backup_env_set` | B5 (target rewritten though the password was not stored) |
+| guard `[[ … =~ $BACKUP_TARGET_PW_RE ]]` → `[ -n "$target" ]` | B2, B6 (a «could not move» line on a target without a password) |
+| awk filter in `_backup_env_rewrite` → `'0'` (drops the other lines) | B3 |
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/helper/functions src/hooks/post-refresh tests/hooks_test.sh
+git add src/helper/catalog src/hooks/post-refresh tests/hooks_test.sh
 git commit -m "feat(post-refresh): move a backup.target password into backup.env before sanitize_config (W-4 D8, audit D9)"
 ```
 
@@ -477,7 +680,7 @@ git commit -m "feat(post-refresh): move a backup.target password into backup.env
 - Modify: `src/bin/backup` (`cmd_status`'s `target` row; the restore hint in `main`)
 - Test: `tests/backup_test.sh`
 
-- [ ] **Step 1: Write the failing tests**
+- [ ] **Step 1: Write the failing tests** (after Task 6's block)
 
 ```bash
 # D9: status and the restore hint print the target redacted
@@ -489,11 +692,14 @@ assert_contains "$out" "duplicity restore sftp://<redacted>@h/x <dest-dir>" "R2:
 
 - [ ] **Step 2: Run to see it fail** → R1, R2 FAIL (raw target printed).
 
-- [ ] **Step 3: Implement** — `"${target:-(unset)}"` becomes `"$( [ -n "$target" ] && redact_url "$target" || printf '(unset)' )"`; the hint prints `$(redact_url "$(cfg target)")`.
+- [ ] **Step 3: Implement**
+- `cmd_status`: `"target" "${target:-(unset)}" \` becomes
+  `        "target"                     "$(if [ -n "$target" ]; then redact_url "$target"; else printf '(unset)'; fi)" \`
+- restore hint: `ui_print "  duplicity restore $(cfg target) <dest-dir> …"` becomes `ui_print "  duplicity restore $(redact_url "$(cfg target)") <dest-dir> …"` (the rest of the line unchanged).
 
 - [ ] **Step 4: Run to see it pass** — `… 0 failed`.
 
-- [ ] **Step 5: Mutation check** — revert either line → its test FAILs; restore.
+- [ ] **Step 5: Mutation check** — revert the status row → R1 FAILs; revert the hint → R2 FAILs. Restore.
 
 - [ ] **Step 6: Commit**
 
@@ -605,51 +811,57 @@ git commit -m "ci: no \${{ }} in run:, validate PR-derived version/archs in meta
 - Modify: `.github/scripts/snap-create-track.py`, `.github/scripts/snap-create-track.test.py`
 
 **Interfaces:**
-- `store-gateway-login.py`: `login(unscoped: bool = False) -> str`; scoped call is `client.login(permissions=PERMISSIONS, description=DESCRIPTION, ttl=TTL_SECONDS, packages=[endpoints.Package(package_name="zwave-js-ui", package_type="snap")])` (keywords, per the controller's note); `unscoped=True` drops `packages`. CLI: `store-gateway-login.py [--unscoped] <out-file>`; usage text `usage: store-gateway-login.py [--unscoped] <out-file>`. The docstring's «Do not change them casually: a scoped … token is unverified …» paragraph becomes: the credential is scoped to the `zwave-js-ui` snap; `--unscoped` mints the 2026-10-25 verified unscoped form, the fallback if the gateway refuses the scoped one for track creation.
-- `snap-create-track.py`: `scope_status(payload: object) -> tuple[str, str]`:
-  - payload not a dict, or no `packages` key → `("notice", "the gateway did not report the credential's scope")`
-  - `packages` is `None` or `[]` → `("notice", "credential is not limited to zwave-js-ui; re-mint it with store-gateway-login.py")`
-  - every entry is a dict with `name == "zwave-js-ui"` and `type == "snap"` → `("ok", "credential scoped to zwave-js-ui")`
-  - otherwise → `("warning", "credential is scoped to packages other than zwave-js-ui; re-mint it with store-gateway-login.py")`
-  - `whoami(token) -> list[tuple[str, str]]`: on 200 returns `[("ok", "gateway accepts the credential (account …)"), scope_status(<parsed json or None>)]`; every other path returns its single tuple in a list. `check` reports each. `report` already sends any non-`ok` level through `annotate`, so `notice` needs no new code there.
+- `store-gateway-login.py`: `login(unscoped: bool = False) -> str`; CLI `store-gateway-login.py [--unscoped] <out-file>`.
+- `snap-create-track.py`: `scope_status(payload: object) -> tuple[str, str]`; `whoami(token) -> list[tuple[str, str]]` (was one tuple); `check` reports each entry. `report` already sends every non-`ok` level through `annotate`, so `notice` needs no new code there.
 
 - [ ] **Step 1: Write the failing tests**
 
-`store-gateway-login.test.py`: in `test_login_reproduces_verified_parameters_and_writes_0600`, the expected `calls["login"]` gains `"packages": [sgl.endpoints.Package(package_name="zwave-js-ui", package_type="snap")]`; new tests:
+`store-gateway-login.test.py`: in `test_login_reproduces_verified_parameters_and_writes_0600`, the expected `calls["login"]` dict gains
+`"packages": [sgl.endpoints.Package(package_name="zwave-js-ui", package_type="snap")],` after `"ttl": 31536000,` (craft-store 3.4.0's `Package` compares by value; checked). New tests in `LoginHelperTest`:
 ```python
-def test_unscoped_flag_drops_packages(self):
-    calls = {}
-    with tempfile.TemporaryDirectory() as d:
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(sgl, "StoreClient", fake_client(calls)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = sgl.main(["store-gateway-login.py", "--unscoped", os.path.join(d, "g.creds")])
-    self.assertEqual(code, 0)
-    self.assertNotIn("packages", calls["login"])
-    self.assertEqual(calls["login"]["permissions"], ["package-manage", "package-view"])
+    def test_unscoped_flag_drops_packages(self):
+        calls = {}
+        with tempfile.TemporaryDirectory() as d:
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(sgl, "StoreClient", fake_client(calls)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = sgl.main(["store-gateway-login.py", "--unscoped", os.path.join(d, "g.creds")])
+        self.assertEqual(code, 0)
+        self.assertNotIn("packages", calls["login"])
+        self.assertEqual(calls["login"]["permissions"], ["package-manage", "package-view"])
 
-def test_usage_names_the_flag(self):
-    err = io.StringIO()
-    with contextlib.redirect_stderr(err):
-        self.assertEqual(sgl.main(["store-gateway-login.py", "--bogus", "x"]), 2)
-    self.assertIn("usage: store-gateway-login.py [--unscoped] <out-file>", err.getvalue())
+    def test_usage_names_the_flag(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(sgl.main(["store-gateway-login.py", "--bogus", "x"]), 2)
+            self.assertEqual(sgl.main(["store-gateway-login.py", "--unscopd"]), 2)  # a typo is not a file name
+        self.assertIn("usage: store-gateway-login.py [--unscoped] <out-file>", err.getvalue())
 ```
-`snap-create-track.test.py` (`CheckTest`):
+`snap-create-track.test.py`, in `CheckTest`:
 ```python
-def test_check_scope_lines(self):
-    cases = [
-        ({"account": {"username": "g"}, "packages": [{"type": "snap", "name": "zwave-js-ui"}]}, "credential scoped to zwave-js-ui", None),
-        ({"account": {"username": "g"}, "packages": None}, "::notice::credential is not limited to zwave-js-ui", None),
-        ({"account": {"username": "g"}, "packages": []}, "::notice::credential is not limited to zwave-js-ui", None),
-        ({"account": {"username": "g"}, "packages": [{"type": "snap", "name": "other"}]}, "::warning::credential is scoped to packages other than zwave-js-ui", None),
-        ({"account": {"username": "g"}}, "::notice::the gateway did not report the credential's scope", None),
-    ]
-    for body, line in cases:
-        rc, out, _ = run(argv=check_argv, whoami_resp=httpx.Response(200, json=body))
-        self.assertEqual(rc, 0, out)
-        self.assertIn(line, out)
-        self.assertNotIn("::error::", out)
+    def test_check_scope_lines(self):
+        cases = [
+            ({"account": {"username": "g"}, "packages": [{"type": "snap", "name": "zwave-js-ui"}]}, "credential scoped to zwave-js-ui"),
+            ({"account": {"username": "g"}, "packages": None}, "::notice::credential is not limited to zwave-js-ui"),
+            ({"account": {"username": "g"}, "packages": []}, "::notice::credential is not limited to zwave-js-ui"),
+            ({"account": {"username": "g"}, "packages": [{"type": "snap", "name": "other"}]}, "::warning::credential is scoped to packages other than zwave-js-ui"),
+            ({"account": {"username": "g"}, "packages": [{"type": "snap", "name": "zwave-js-ui"}, {"type": "charm", "name": "x"}]}, "::warning::credential is scoped to packages other than zwave-js-ui"),
+            ({"account": {"username": "g"}}, "::notice::the gateway did not report the credential's scope"),
+        ]
+        for body, line in cases:
+            rc, out, _ = run(argv=check_argv, whoami_resp=httpx.Response(200, json=body))
+            self.assertEqual(rc, 0, out)
+            self.assertIn(line, out)
+            self.assertNotIn("::error::", out)
+        rc, out, _ = run(argv=check_argv, whoami_resp=httpx.Response(200, json=cases[0][0]))
+        self.assertNotIn("::", out)  # a scoped credential is all plain lines
 ```
-Existing tests that change on purpose (say so in the commit body): `test_check_whoami_without_username_still_ok` asserted `"::" not in out`; it now asserts no `::warning::`/`::error::` (an absent scope is a notice). `test_check_ok_prints_plain_lines` keeps its assertions (WHOAMI_OK has no `packages` → a notice, not a warning).
+Existing test changed on purpose (say so in the commit body): `test_check_whoami_without_username_still_ok` asserted `self.assertNotIn("::", out)`; those bodies carry no scope, which is now a notice, so it asserts:
+```python
+            # No scope in these bodies: a notice (W-4 D11), never a warning or an error.
+            self.assertNotIn("::warning::", out)
+            self.assertNotIn("::error::", out)
+```
+`test_check_ok_prints_plain_lines` keeps its assertions (its whoami body has no `packages` → a notice, not a warning or error).
 
 - [ ] **Step 2: Run to see it fail**
 
@@ -657,13 +869,108 @@ Existing tests that change on purpose (say so in the commit body): `test_check_w
 .venv-store/bin/python .github/scripts/store-gateway-login.test.py
 .venv-store/bin/python .github/scripts/snap-create-track.test.py
 ```
-Expected: FAIL (`packages` missing; usage; scope lines absent).
+Expected: FAIL (`packages` missing; usage text; no scope lines).
 
-- [ ] **Step 3: Implement** per Interfaces. Check the field names against the installed craft-store before relying on them: `.venv-store/bin/python -c "from craft_store import endpoints; print(endpoints.Package(package_name='zwave-js-ui', package_type='snap'))"` must print without error.
+- [ ] **Step 3: Implement**
 
-- [ ] **Step 4: Run to see it pass** — both print `OK`.
+`store-gateway-login.py`:
+- After `TTL_SECONDS = …`: `PACKAGES = [endpoints.Package(package_name="zwave-js-ui", package_type="snap")]`
+- `login`:
+```python
+def login(unscoped: bool = False) -> str:
+    """Run the interactive Candid login; returns the base64 credential blob."""
+    client = StoreClient(...)  # unchanged
+    kwargs = {"permissions": PERMISSIONS, "description": DESCRIPTION, "ttl": TTL_SECONDS}
+    if not unscoped:
+        kwargs["packages"] = PACKAGES
+    return client.login(**kwargs)
+```
+- `main`'s argument check becomes:
+```python
+    args = argv[1:]
+    unscoped = args[:1] == ["--unscoped"]
+    if unscoped:
+        args = args[1:]
+    if len(args) != 1 or args[0].startswith("-"):
+        print("usage: store-gateway-login.py [--unscoped] <out-file>", file=sys.stderr)
+        return 2
+    path = args[0]
+```
+  and the write becomes `out.write(login(unscoped=unscoped))`.
+- The docstring paragraph «The login parameters below reproduce … unverified against the tracks endpoint.» becomes:
+```
+The credential is scoped to the zwave-js-ui snap (W-4 D11): a leaked copy can manage only this
+package. `--unscoped` mints the form verified against the live gateway on 2026-10-25 (same
+permissions, no package scope): the fallback if the gateway refuses the scoped one for track
+creation (an ensure-track that fails with 401/403 after a rotation).
+```
 
-- [ ] **Step 5: Mutation check** — (a) drop `packages=` → the login test FAILs; (b) return `("ok", …)` for `packages: None` → its case FAILs. Restore.
+`snap-create-track.py`: `whoami` is replaced by (the 401/403 and other-status branches keep their messages, each returned as a one-element list):
+```python
+SCOPE_HINT = "re-mint it with store-gateway-login.py"
+
+
+def scope_status(payload: object) -> tuple[str, str]:
+    """Classify the credential's package scope from the whoami reply ("ok" | "notice" | "warning", message).
+
+    Whether Charmhub's whoami carries `packages` is unverified, so an absent field is only a notice.
+    """
+    if not isinstance(payload, dict) or "packages" not in payload:
+        return "notice", "the gateway did not report the credential's scope"
+    packages = payload["packages"]
+    if not packages:
+        return "notice", f"credential is not limited to zwave-js-ui; {SCOPE_HINT}"
+    if isinstance(packages, list) and all(
+        isinstance(p, dict) and p.get("name") == "zwave-js-ui" and p.get("type") == "snap" for p in packages
+    ):
+        return "ok", "credential scoped to zwave-js-ui"
+    return "warning", f"credential is scoped to packages other than zwave-js-ui; {SCOPE_HINT}"
+
+
+def whoami(token: str) -> list[tuple[str, str]]:
+    """Ask the gateway whose credential this is and what it may touch: a list of (level, message)."""
+    try:
+        with httpx.Client(timeout=TIMEOUT_S) as client:
+            resp = client.get(f"{GATEWAY}/v1/tokens/whoami", auth=MacaroonAuth(token))
+    except httpx.HTTPError as exc:
+        return [("warning", f"gateway whoami failed ({type(exc).__name__}); {NOT_VERIFIED}")]
+    status = resp.status_code
+    if status == 200:
+        try:
+            payload = resp.json()
+        except ValueError:
+            payload = None
+        try:
+            username = payload["account"]["username"]
+        except (KeyError, TypeError):
+            username = "?"
+        # Printed as a plain line, so it must be one non-empty line of text.
+        if not isinstance(username, str) or not username or "\r" in username or "\n" in username:
+            username = "?"
+        return [("ok", f"gateway accepts the credential (account {username})"), scope_status(payload)]
+    detail = f"HTTP {status}: {error_messages(resp)}"
+    if status in (401, 403):
+        return [("error", f"gateway rejected {ENV_VAR} ({detail}) — {RENEW}")]
+    return [("warning", f"gateway whoami failed ({detail}); {NOT_VERIFIED}")]
+```
+and in `check`, `report(*whoami(credential.token))` becomes
+```python
+    for level, message in whoami(credential.token):
+        report(level, message)
+```
+
+- [ ] **Step 4: Run to see it pass** — both print `OK` (dry run: 8 and 64 tests).
+
+- [ ] **Step 5: Mutation check** (restore after each; all caught in the dry run):
+
+| Mutation | Fails |
+|---|---|
+| drop `kwargs["packages"] = PACKAGES` | `test_login_reproduces_verified_parameters_and_writes_0600` |
+| `if not packages:` → `if packages == []:` (null) | `test_check_scope_lines` (null case) |
+| `if not packages:` → `if packages is None:` (empty) | `test_check_scope_lines` (empty case) |
+| drop `p.get("name") == "zwave-js-ui" and` (other package) | `test_check_scope_lines` (other-package cases) |
+| drop `or "packages" not in payload` (absent) | the absent case and every check test whose body has no `packages` (KeyError) |
+| drop `or args[0].startswith("-")` | `test_usage_names_the_flag` (`--unscopd` taken as a file name) |
 
 - [ ] **Step 6: Commit**
 
@@ -731,7 +1038,16 @@ bash tests/packaging_test.sh | tail -1               # … 0 failed
 npx --yes --package renovate -- renovate-config-validator renovate.json   # "Config validated successfully"
 ```
 
-- [ ] **Step 7: Mutation check** — set one `uses:` back to `@v7` → check 4 FAILs; drop the comment from one → FAILs; add `"automerge": true` to the rule → packaging FAILs. Restore.
+- [ ] **Step 7: Mutation check** (restore after each):
+
+| Mutation | Fails |
+|---|---|
+| one `uses:` back to `@v7` | workflows check 4 |
+| drop the `# vX.Y.Z` comment from one `uses:` | workflows check 4 |
+| add `"automerge": true` to the github-actions rule | packaging «D12: actions stay manual» |
+| delete the rule's `groupName` | packaging «D12: grouped actions rule» |
+| `schedule` → `["before 6am on sunday"]` | packaging «D12: weekly» |
+| drop `helpers:pinGitHubActionDigests` from `extends` | packaging «D12: pin preset» |
 
 - [ ] **Step 8: Commit**
 
@@ -850,7 +1166,7 @@ CLAUDE.md: in «Snap lifecycle hooks», `install`/`post-refresh`/`configure` cal
 
 - [ ] **Step 4: Run to see it pass** — `bash tests/packaging_test.sh | tail -1`.
 
-- [ ] **Step 5: Mutation check** — delete the README chmod line → its assert FAILs; restore.
+- [ ] **Step 5: Mutation check** (restore after each): delete the README `sudo chmod 700 …` line → «README has: sudo chmod 700 …» FAILs; delete CLAUDE.md's `migrate_backup_password` sentence → «CLAUDE.md has: migrate_backup_password» and «before `sanitize_config`» FAIL; put back the unprivileged `tail -f $SNAP_DATA/*.log` line → «unprivileged tail fallback gone» FAILs. The loop asserts each CLAUDE.md phrase separately, so each missing phrase names itself.
 
 - [ ] **Step 6: Commit**
 
