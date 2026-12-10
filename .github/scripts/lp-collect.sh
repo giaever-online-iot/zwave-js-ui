@@ -102,6 +102,11 @@ while IFS=$'\037' read -r n pr_head pr_repo; do
     echo "::warning::#$n: run $run_id reached attempt $run_attempt; the collector stops re-running it — re-run by hand if Launchpad has finished."
     say "$n" cap "attempt $run_attempt"; continue
   fi
+  # F5: the head may have moved since the list read; a re-run of a stale head would publish it.
+  pull="$tmp/pull-$n.json"
+  ghx api "repos/$REPO/pulls/$n" > "$pull" || { warn "$n" "could not re-read the pull request before re-running run $run_id"; continue; }
+  now_head="$(jq -r '.head.sha // empty' < "$pull" 2>/dev/null)" || { warn "$n" "could not read the pull request before re-running run $run_id"; continue; }
+  [ "$now_head" = "$run_head" ] || { say "$n" skip "head moved"; continue; }
   if ghx api -X POST "repos/$REPO/actions/runs/$run_id/rerun-failed-jobs" > /dev/null; then
     say "$n" rerun "$list"
   else

@@ -54,6 +54,8 @@ add_pr() {
                      {id:$rid, run_number:2, run_attempt:$att, head_sha:$h, status:$st, conclusion:(if $con=="null" then null else $con end)}]}' > "$w/runs-$n.json"
   echo '{"artifacts":[]}' > "$w/arts-$rid.json"; : > "$w/arts-$rid.lines"
   route "$w" '^repos/[^/]+/[^/]+/pulls\?' "$w/pulls.json"
+  jq -n --argjson n "$n" --arg sha "$prh" '{number:$n, head:{sha:$sha}}' > "$w/pull-$n.json"   # F5 re-read before the POST
+  route "$w" "^repos/[^/]+/[^/]+/pulls/$n\$" "$w/pull-$n.json"
   route "$w" "workflows/pr-build-snap\\.yml/runs\\?head_sha=$prh&event=pull_request&per_page=10\$" "$w/runs-$n.json"
   route "$w" "actions/runs/$rid/artifacts\\?per_page=100\$" "$w/arts-$rid.json"
 }
@@ -194,6 +196,24 @@ check "gh failure for one PR: one POST (#270)" "POST repos/$REPO/actions/runs/22
 check "gh failure for one PR: exit 0" "0" "$RC"
 check "gh failure for one PR: warning" "1" "$(printf '%s\n' "$OUT" | grep -c '^::warning::#266')"
 check "gh failure for one PR: #270 handled" "#270: rerun (amd64=built)" "$(line 270)"
+
+# F5: the PR head may move between the tick's list read and the POST; re-read it right before.
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"
+jq -n --arg sha "$SHA2" '{number:266, head:{sha:$sha}}' > "$w/pull-266.json"
+run "$w"
+check "head moved before the POST: no POST" "0" "$(posts "$w")"
+check "head moved before the POST: line" "#266: skip (head moved)" "$(line 266)"
+check "head moved before the POST: re-read the PR" "1" "$(grep -c "^GET repos/$REPO/pulls/266\$" "$w/gh.log")"
+check "head moved before the POST: exit 0" "0" "$RC"
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"
+grep -v 'pulls/266' "$w/routes" > "$w/routes.new"; mv "$w/routes.new" "$w/routes"
+run "$w"
+check "PR re-read fails: no POST" "0" "$(posts "$w")"
+check "PR re-read fails: warning" "1" "$(printf '%s\n' "$OUT" | grep -c '^::warning::#266: ')"
+check "PR re-read fails: exit 0" "0" "$RC"
+w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"
+jq -n '{number:266, head:{sha:"not-a-sha"}}' > "$w/pull-266.json"
+run "$w"; check "PR re-read returns no valid sha: no POST" "0" "$(posts "$w")"
 
 # extra hardening: the artifact name is matched as a whole string, size and expiry are honoured
 w="$(std)"; add_rec "$w" 111 amd64 1 "$SHA1"; states "$w" "amd64 built"
