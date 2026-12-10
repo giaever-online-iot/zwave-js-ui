@@ -28,12 +28,17 @@
 - **P8. The `.snap` URL regex pins the version part to `[A-Za-z0-9.+~-]+`.** The spec has `[^/]+`. *Why:* `[^/]+` lets `?` and `#` through, and the query-injection test (spec §8) must reject them. Real URL: `…/+build/3381504/+files/zwave-js-ui_v11.27.3_arm64.snap`.
 - **P9. The arch allow-list is `snap/snapcraft.yaml` `.platforms | keys`** (today `amd64 arm64 armhf`). *Why:* one source of truth, the same one `meta` uses.
 - **P10. Every `run:` block this plan adds or rewrites reads `${{ }}` values through `env:`**, never inline. *Why:* W-4 (`docs/superpowers/plans/2026-12-10-security-hardening-wave.md`, Task 10) makes that a test rule across these files. W-12 lands first, so W-4 then has no W-12 line to rewrite.
+- **P11. Today's single fresh-build retry stays for every incomplete result, not only corrupt fetches** (controller's ruling on review finding 2). That means no recipe in the log, a Launchpad `failed` or `none` after a submit, or a corrupt or missing download. *Why:* today's `remote-build.sh` retries any incomplete result once with a fresh build (`MAX_ATTEMPTS=2`), and that is what spec §6.1's "as today" means. On the 503 "Could not find repository" night, such a retry is what got builds through. A build Launchpad reports as `queued` (or `error`, P4) is still **never** resubmitted. The leg budget (P12) bounds the whole thing.
+- **P12. One time budget for the whole leg: `LP_LEG_BUDGET_MINUTES` (default `330`), counted from the start of `remote-build.sh`** (review finding 1). Before any submit that is not the leg's first action, and before a collect that follows a submit, the leg checks how much budget is left. With less than *T*+20 minutes left, it does not submit again: it hands over if Launchpad says the last recipe is `queued` or `error`, and otherwise it ends red as today. With less than 35 minutes left, it does not collect: it hands over the `built` recipe so that the re-run collects it. `collect` downloads with `--max-time 600` (the snap is about 115 MB). *Why:* without a budget the worst case is about 9 h (a resume wait *T*, then a collect, then submit 1 *T*, then submit 2 *T*). That runs past GitHub's 6 h cancel, and the cancel's SIGINT is exactly the cancel-and-delete risk that D2 avoids. 330 minutes leaves 30 minutes for checkout, publish and the steps after the build.
 
 ## Global Constraints
 
 - Branch `ci/w12-launchpad-handover` from `origin/main`, worktree `.worktrees/w12-build` (`git worktree add -b ci/w12-launchpad-handover .worktrees/w12-build origin/main`; `/.worktrees/` is already in `.gitignore`). Copy the spec and this plan in with `git checkout origin/docs/w12-launchpad-async-spec -- docs/superpowers/specs/2026-12-10-launchpad-build-outlives-job-design.md docs/superpowers/plans/2026-12-10-launchpad-build-outlives-job.md` as the first commit.
 - *T* default `90` minutes, from `LAUNCHPAD_WAIT_MINUTES`; poll every `60` s (`LP_POLL_SECONDS`); snapcraft gets `--launchpad-timeout=$((T*60))`.
 - Launchpad project, verbatim: `~giaever-online/giaever-online-craft-remote-build`. Recipe `^snapcraft-zwave-js-ui-[0-9a-f]{32}$`. Build API URL `^https://api\.launchpad\.net/devel/~giaever-online/giaever-online-craft-remote-build/\+snap/snapcraft-zwave-js-ui-[0-9a-f]{32}/\+build/[0-9]+$`. Web URL: the same with `https://launchpad\.net/` in place of `https://api\.launchpad\.net/devel/`. File URL `^https://launchpad\.net/~giaever-online/giaever-online-craft-remote-build/\+snap/snapcraft-zwave-js-ui-[0-9a-f]{32}/\+build/[0-9]+/\+files/zwave-js-ui_[A-Za-z0-9.+~-]+_<arch>\.snap$` (P8).
+- **Validation matches the whole string with bash `[[ $v =~ $RE ]]`**, never with `grep`, `awk` or `case` globs (review finding 3). `grep -qE '^…$'` tests each line, so it accepts `$'<valid>\nevil'`. A JSON field can carry a newline, and `$(jq -r …)` keeps it.
+- Leg budget `LP_LEG_BUDGET_MINUTES` default `330` (P12); `collect` uses `curl --max-time 600`.
+- Every mutation check runs `bash -n <file>` straight after its `sed`, and a mutant that fails `bash -n` does not count as killed. Every line a mutation deletes (`# D3 …`, `# D10 …`, `# D12 …`) is one complete statement on its own line, so deleting it leaves valid syntax (review finding 8).
 - D6 mapping, verbatim: `Needs building`, `Dispatching build`, `Currently building`, `Gathering build output`, `Uploading build` → `queued`; `Successfully built` → `built`; everything else, including unknown states → `failed`.
 - State artifact `lp-queued-<arch>` holds the file `lp-queued-<arch>.json`, uploaded with `overwrite: true` and `retention-days: 14`.
 - Collector: cron `*/15 * * * *` + `workflow_dispatch`; `permissions: {actions: write, contents: read, pull-requests: read}`; `concurrency: {group: lp-collect, cancel-in-progress: false}`; no `secrets.`; re-run cap: attempt `10`.
@@ -77,13 +82,15 @@ Nothing in this task lands on `main`. It runs on a throwaway branch of the publi
 - Create (feature branch): `docs/superpowers/plans/2026-12-10-launchpad-build-outlives-job-spike.md`, `.github/scripts/fixtures/lp/snap-yaml-arm64.yaml`
 
 **Interfaces:**
-- Produces: answers **A1** (does a re-run attempt download the previous attempt's artifact by name, through the default `actions/download-artifact@v8`?), **A2** (does `POST /repos/{o}/{r}/actions/runs/{id}/rerun-failed-jobs` return 201 with `GITHUB_TOKEN` holding exactly `actions: write, contents: read, pull-requests: read`, and does the re-run attempt actually run?), **A3** (can a dependent job read the outputs of a job that failed? `gate` relies on this to read `report.outputs.queued`), **A4** (the real `meta/snap.yaml` `version` and `architectures` of a Launchpad-built snap). Tasks 2–7 assume all four are **yes**. A **no** stops the plan at Step 8.
+- Produces: answers **A1** (does a re-run attempt download the previous attempt's artifact by name, through the default `actions/download-artifact@v8`?), **A2** (does `POST /repos/{o}/{r}/actions/runs/{id}/rerun-failed-jobs` return 201 with `GITHUB_TOKEN` holding exactly `actions: write, contents: read, pull-requests: read`, and does the re-run attempt actually run?), **A3** (can a dependent job read the outputs of a job that failed? `gate` relies on this to read `report.outputs.queued`), **A4** (the real `meta/snap.yaml` `version` and `architectures` of a Launchpad-built snap). Tasks 2–7 assume all four are **yes**. A **no** stops the plan at Step 9. The spike re-runs a `push`-event run, while production re-runs `pull_request` runs, so **S4 is the real test of A2** (review finding 6). If in S4 the collector's POST is refused, or attempt N+1 never starts, apply the A2 = no fallback of Step 9 then.
 
 - [ ] **Step 1: Write the spike workflow on a throwaway branch**
 
+The spike gets its own worktree, so the feature branch checked out in `.worktrees/w12-build` is never switched away (review finding 5). Run from the main checkout:
+
 ```bash
-git fetch origin && git switch -c spike/w12-rerun origin/main
-mkdir -p spike
+git fetch origin && git worktree add -b spike/w12-rerun .worktrees/w12-spike origin/main
+cd .worktrees/w12-spike && mkdir -p spike
 ```
 
 `.github/workflows/w12-spike.yml`:
@@ -205,31 +212,45 @@ curl -4 -fL -o "$D/s.snap" "$U" && unsquashfs -cat "$D/s.snap" meta/snap.yaml | 
 
 Expected: `version: v11.27.3` and `architectures: [arm64]`. If the recipe is gone by then, use any `Successfully built` build from a newer leftover recipe (`snapcraft-zwave-js-ui-…` in a recent `buildlog-*` artifact). Save the `yq` output as `.github/scripts/fixtures/lp/snap-yaml-arm64.yaml` (the three keys only), then `rm -rf "$D"`.
 
-- [ ] **Step 6: Clean up the throwaway branch**
+- [ ] **Step 6: Save every spike log before anything is deleted** (review finding 5)
 
 ```bash
-git switch ci/w12-launchpad-handover
-git push origin --delete spike/w12-rerun && git branch -D spike/w12-rerun
-for id in $(gh run list -R giaever-online-iot/zwave-js-ui -b spike/w12-rerun --json databaseId --jq '.[].databaseId'); do gh run delete "$id" -R giaever-online-iot/zwave-js-ui; done
+S=<this session's scratchpad>/w12-spike; mkdir -p "$S"
+for id in $(gh run list -R giaever-online-iot/zwave-js-ui -b spike/w12-rerun --json databaseId --jq '.[].databaseId'); do
+  for a in 1 2; do gh run view "$id" -R giaever-online-iot/zwave-js-ui --attempt "$a" --log > "$S/run-$id-attempt-$a.log" 2>&1 || true; done
+done
+ls -l "$S"
 ```
 
-Expected: `git ls-remote origin spike/w12-rerun` prints nothing, and `gh run list -b spike/w12-rerun` is empty. The artifact expires after 1 day.
+Expected: a non-empty log for the leg run's attempts 1 and 2 and for the caller run's attempt 1. The caller run has no attempt 2, so that file only holds gh's error.
 
-- [ ] **Step 7: Write the results and commit them on the feature branch**
+- [ ] **Step 7: Write the results and commit them on the feature branch** (in `.worktrees/w12-build`)
 
-`docs/superpowers/plans/2026-12-10-launchpad-build-outlives-job-spike.md`: one section each for A1–A4 with its answer (yes/no), the run id and attempt, and the log lines quoted. Then:
+`docs/superpowers/plans/2026-12-10-launchpad-build-outlives-job-spike.md`: one section each for A1–A4 with its answer (yes/no), the run id and attempt, and the log lines quoted from Step 6's files. Then:
 
 ```bash
+cd ../w12-build
 git add docs/superpowers/plans/2026-12-10-launchpad-build-outlives-job-spike.md .github/scripts/fixtures/lp/snap-yaml-arm64.yaml
 git commit -m "docs(w12): spike results — artifacts across re-runs, rerun-failed-jobs with GITHUB_TOKEN"
 ```
 
 Report the four answers on W-12 as a `wishlist_report` note.
 
-- [ ] **Step 8: Gate: all four yes → Task 2. Otherwise stop and ask.**
+- [ ] **Step 8: Clean up the throwaway branch, its runs and its worktree**
+
+```bash
+cd ../..   # the main checkout
+git push origin --delete spike/w12-rerun
+for id in $(gh run list -R giaever-online-iot/zwave-js-ui -b spike/w12-rerun --json databaseId --jq '.[].databaseId'); do gh run delete "$id" -R giaever-online-iot/zwave-js-ui; done
+git worktree remove .worktrees/w12-spike
+```
+
+Expected: `git ls-remote origin spike/w12-rerun` prints nothing, `gh run list -b spike/w12-rerun` is empty, and `git worktree list` no longer shows `w12-spike`. The artifact expires after 1 day. The local branch `spike/w12-rerun` is **kept**: it is unmerged, so `git branch -d` refuses it, and this plan does not force-delete (review nit). The W-12 close-out removes it, once Joachim says so.
+
+- [ ] **Step 9: Gate: all four yes → Task 2. Otherwise stop and ask.**
 
 - **A1 = no.** Repeat Steps 1–4 with the download step given `github-token: ${{ github.token }}` and `run-id: ${{ github.run_id }}`, and `actions: read` on `leg`. This takes the public REST path, which lists a run's artifacts across attempts. If that works, plan to add `actions: read` to `build-publish` and give its download step those two inputs. Ask the **controller** on the item's Q&A, because it widens a secret-holding job's token. If it does not work, stop and ask **Joachim** on the Q&A: "A re-run cannot read the earlier attempt's state artifact, so a re-run cannot find the queued Launchpad build. 1) (recommended) `report` writes the records into the sticky PR comment as hidden markers, and the re-run leg reads them back with `GITHUB_TOKEN` (`pull-requests: read`, accepting only comments by `github-actions[bot]`): no new secret, but it changes spec D10. 2) Ship hand-over only: legs stop at *T* with an honest "queued" message, and a re-run resubmits a fresh build. 3) Drop W-12."
-- **A2 = no** (403/`Resource not accessible by integration`, or attempt 2 never starts). This is approach B: Task 6 posts a PR comment instead of calling `rerun-failed-jobs` (`gh pr comment` with marker `<!-- lp-collect run=<id> attempt=<n> -->`, one per attempt; the text says "Launchpad finished <archs>: press **Re-run failed jobs**"), and `lp-collect.yml` gets `pull-requests: write` instead of `actions: write`. Ask **Joachim** on the Q&A: "GitHub refuses a re-run with the workflow's own token, so the collector cannot restart a finished build by itself. 1) (recommended) Ship approach B now: the collector comments 'Launchpad finished, press Re-run failed jobs' and you or Renovate's rebase re-runs it. 2) Add a fine-grained PAT secret `LP_COLLECT_TOKEN` (Actions: read and write on this repo only, nothing else), used only by `lp-collect.yml`: fully automatic, one more secret to renew yearly."
+- **A2 = no** (403/`Resource not accessible by integration`, or attempt 2 never starts; the same applies if S4 shows it later for a `pull_request` run). This is approach B: Task 6 posts a PR comment instead of calling `rerun-failed-jobs` (`gh pr comment` with marker `<!-- lp-collect run=<id> attempt=<n> -->`, one per attempt; the text says "Launchpad finished <archs>: press **Re-run failed jobs**"), and `lp-collect.yml` gets `pull-requests: write` instead of `actions: write`. Ask **Joachim** on the Q&A: "GitHub refuses a re-run with the workflow's own token, so the collector cannot restart a finished build by itself. 1) (recommended) Ship approach B now: the collector comments 'Launchpad finished, press Re-run failed jobs' and you or Renovate's rebase re-runs it. 2) Add a fine-grained PAT secret `LP_COLLECT_TOKEN` (Actions: read and write on this repo only, nothing else), used only by `lp-collect.yml`: fully automatic, one more secret to renew yearly."
 - **A3 = no.** `report` passes the queued list to `gate` as a 1-file artifact `lp-queued-summary`, and `gate` downloads it. Tell the controller in a note. No question is needed: it changes no permission.
 - **A4 differs** (for example a version without `v`). Change `SNAP_VERSION`'s source in Task 7 to match what `snap.yaml` holds. Note it on the item.
 
@@ -244,7 +265,8 @@ Report the four answers on W-12 as a `wishlist_report` note.
 **Interfaces:**
 - Produces:
   - `lp-build.sh recipe-from-log <log-file>` prints the **last** name matched by `Trying to (get|create) snap recipe '(snapcraft-zwave-js-ui-[0-9a-f]{32})'` and exits 0. If there is none, it prints nothing and exits 1.
-  - `lp-build.sh state <recipe> <arch>` prints one line `<state>\t<build-api-url>\t<build-web-url>` and exits 0. `<state>` is `queued|built|failed` with both URLs validated, or `none` / `error` with both URLs empty. It takes the newest entry for `arch_tag == <arch>` by `datecreated`. A 404 on the recipe or no entry for the arch gives `none`. Any other non-200, a curl failure, unparsable JSON, or an entry whose `self_link`/`web_link` fails its regex gives `error` (P4). An invalid recipe or arch exits 2 with a message on stderr and makes **no** network call.
+  - `lp-build.sh state <recipe> <arch>` prints one line `<state>\t<build-api-url>\t<build-web-url>` and exits 0. `<state>` is `queued|built|failed` with both URLs validated, or `none` / `error` with both URLs empty. It takes the newest entry for `arch_tag == <arch>` by `datecreated`. A 404 on the recipe or no entry for the arch gives `none`. Any other non-200, a curl failure, unparsable JSON, or an entry whose `self_link`/`web_link` fails its regex gives `error` (P4). An invalid recipe or arch exits 2 with a message on stderr and makes **no** network call. Every check is `[[ $v =~ $RE ]]` on the whole value (Global Constraints).
+  - Any other subcommand prints `lp-build.sh: unknown subcommand <x>` on stderr and exits **64**. That code differs from every tested result (0, 1, 2), so each Task 3 case fails until its subcommand exists (review finding 7).
   - Internal helper `lp_get <url> <out-file>` prints the HTTP code: `curl -4 -sS --connect-timeout 30 --max-time 120 -o <out> -w '%{http_code}' <url>`, as `code="$(curl …)" || code=000`, so a failed curl reads `000` whatever it printed.
   - Internal helper `allowed_archs` = `yq '.platforms | keys | .[]' < "$REPO_ROOT/snap/snapcraft.yaml"` (P9; stdin, never a path, for the snap yq).
 
@@ -346,6 +368,8 @@ Further cases, each in its own stub workdir:
 - `state: entry self_link of another project → error` — rewrite `self_link` to `…/~evil/giaever-online-craft-remote-build/…`.
 - `state: invalid recipe → exit 2, no network` — for each of `../x`, `snapcraft-zwave-js-ui-XYZ`, `snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f?ws.op=x`, `snapcraft-other-8a4e5d0572bee0bdc458a81c1211063f`: exit `2`, and `curl.log` is empty.
 - `state: arch not in snapcraft.yaml → exit 2` — `state $R_AMD s390x`.
+- `state: newline-injected recipe → exit 2, no network` (review finding 3) — `state "$R_AMD"$'\nevil' amd64` and `state "$R_AMD" $'amd64\nevil'`: each exits `2`, and `curl.log` is empty.
+- `state: entry self_link with an embedded newline → error` — rewrite `self_link` to `"<valid self_link>\nhttps://evil"` with jq. That gives `error`.
 
 - [ ] **Step 3: Run the tests and see them fail**
 
@@ -377,11 +401,12 @@ Expected: all `ok`, last line `All lp-build tests passed.`, and shellcheck print
 
 ```bash
 sed -i "s/'Needs building'|//" .github/scripts/lp-build.sh
+bash -n .github/scripts/lp-build.sh && echo "syntax ok"
 bash .github/scripts/lp-build.test.sh | grep -F 'FAIL - D6: Needs building → queued'
 git checkout -- .github/scripts/lp-build.sh
 ```
 
-Expected: the `grep` prints the line, so the test turned red.
+Expected: `syntax ok`, then the `grep` prints the line, so the test turned red.
 
 - [ ] **Step 7: Commit**
 
@@ -401,9 +426,9 @@ git commit -m "ci(w12): lp-build.sh — recipe from snapcraft log, Launchpad bui
 **Interfaces:**
 - Consumes: `lp_get`, `allowed_archs` and the regex constants from Task 2; `.github/scripts/retry.sh <attempts> <delay> -- cmd`.
 - Produces:
-  - `lp-build.sh collect <build-api-url> <arch> <version> <dir>` prints the path of the validated snap (`<dir>/<basename of the file URL>`) and exits 0. Steps: validate the build URL against `BUILD_RE` and the arch against `allowed_archs` (exit 2 if either fails, no network); GET `<build>?ws.op=getFileUrls`; keep the URLs that match the file regex for `<arch>` **and** begin with the build's web URL; require **exactly one**; download to `<dir>/<name>.part` with `retry.sh 3 "${LP_RETRY_DELAY:-15}" -- curl -4 -fL --connect-timeout 30 --max-time 1800 -o …`; `unsquashfs -l` must succeed; `unsquashfs -cat <part> meta/snap.yaml | yq '.version'` must equal `<version>` and `… | yq '.architectures[]'` must contain `<arch>`; then `mv` the `.part` to the final name. Any failure removes the `.part` and the final file and exits 1.
+  - `lp-build.sh collect <build-api-url> <arch> <version> <dir>` prints the path of the validated snap (`<dir>/<basename of the file URL>`) and exits 0. Steps: validate the build URL against `BUILD_RE` and the arch against `allowed_archs` (exit 2 if either fails, no network); GET `<build>?ws.op=getFileUrls`; keep the URLs that match the file regex for `<arch>` **and** begin with the build's web URL; require **exactly one**; download to `<dir>/<name>.part` with `retry.sh 3 "${LP_RETRY_DELAY:-15}" -- curl -4 -fL --connect-timeout 30 --max-time 600 -o …` (P12); `unsquashfs -l` must succeed; `unsquashfs -cat <part> meta/snap.yaml | yq '.version'` must equal `<version>` and `… | yq '.architectures[]'` must contain `<arch>`; then `mv` the `.part` to the final name. Any failure removes the `.part` and the final file and exits 1.
   - `lp-build.sh record-write <out> <recipe> <build> <web> <arch> <head-sha> <run-attempt> <version>` writes `{"recipe","arch","build","web_link","head_sha","run_attempt"(number),"version"}` with `jq -n`, creating the out directory if needed. `build`/`web_link` may both be `""` (P5). It exits 2 and writes nothing if anything fails validation: the recipe regex, `BUILD_RE` with the build's recipe equal to `<recipe>`, the web URL equal to the build URL with its prefix swapped, the arch allow-list, a 40-hex head SHA, or a positive integer attempt.
-  - `lp-build.sh record-check <file> <arch> <head-sha> [--attempt N] [--version V]` exits 0 and prints `<recipe>\t<build>\t<web>` only if the file is a JSON object passing every `record-write` rule, with `.arch == <arch>`, `.head_sha == <head-sha>`, and when given `.run_attempt == N` and `.version == V`. Otherwise it exits 1 silently. The attempt comparison sits on its own line ending in the comment `# D10 attempt stamp`.
+  - `lp-build.sh record-check <file> <arch> <head-sha> [--attempt N] [--version V]` exits 0 and prints `<recipe>\t<build>\t<web>` only if the file is a JSON object passing every `record-write` rule, with `.arch == <arch>`, `.head_sha == <head-sha>`, and when given `.run_attempt == N` and `.version == V`. Otherwise it exits 1 silently. The attempt comparison is one complete statement on its own line, so the Step 5 mutation can delete it and leave valid syntax: `[ -z "$want_attempt" ] || [ "$rec_attempt" = "$want_attempt" ] || return 1   # D10 attempt stamp`.
   - `lp-build.sh queued-archs <dir> <head-sha> <run-attempt> <published-csv>` takes each `<dir>/lp-queued-<arch>.json` whose `record-check … --attempt <run-attempt>` passes and whose arch is not in `<published-csv>`, and prints `arch=<web>` joined by `,`, sorted by arch, as one line. An empty `web` becomes `$LP_SNAP_WEB/<recipe>`. A missing or empty dir prints an empty line. It always exits 0.
 
 - [ ] **Step 1: Write the failing tests** (append to `lp-build.test.sh`, before the summary line)
@@ -434,13 +459,16 @@ Cases:
 - `record: empty build/web allowed (P5)`.
 - `record-write refuses invalid` — one case per rule (bad recipe, a build of another recipe, a web URL ≠ the build's, arch `s390x`, a 39-hex sha, attempt `0`). Each exits 2 and creates no file.
 - `record-check: mismatch → exit 1` — the wrong arch, the wrong head SHA, `--attempt 2` against an attempt-1 record, `--version v0`, a non-JSON file, a missing file, and a hand-edited record whose recipe is `snapcraft-other-<32hex>`.
+- `record-write refuses a newline-injected field` (review finding 3) — recipe `"$R_ARM"$'\nevil'`, build `"$B_ARM"$'\nx'`, head SHA `<40hex>`$'\n'`x`: each exits 2 and writes no file.
+- `record-check rejects a newline-injected record` — a hand-written JSON record whose `recipe` is `"<valid recipe>\nevil"`, and another whose `web_link` is `"<valid web>\nhttps://evil"`. Each exits 1.
+- `collect: newline-injected build URL → exit 2, no network` — `"$B_ARM"$'\nhttps://evil'`.
 - `queued-archs ignores an older attempt` (Review Focus 5) — records amd64 (attempt 2), arm64 (attempt 1), armhf (attempt 2), with published `armhf` and attempt `2`. The output is exactly `amd64=<amd64 web>`.
 - `queued-archs: empty web falls back to recipe page`; `queued-archs: missing dir → empty line, exit 0`; `queued-archs: invalid record skipped`.
 
 - [ ] **Step 2: Run the tests and see them fail**
 
 Run: `bash .github/scripts/lp-build.test.sh`
-Expected: the Task 2 cases `ok`, every new case `FAIL` (`unknown subcommand`).
+Expected: the Task 2 cases `ok`, and every new case `FAIL`: the unknown subcommand exits 64, which no case expects.
 
 - [ ] **Step 3: Implement `collect`, `record-write`, `record-check`, `queued-archs`** as specified in Interfaces. `queued-archs` calls `record-check` (no second copy of the rules).
 
@@ -457,7 +485,7 @@ Expected: `All lp-build tests passed.`, and shellcheck prints nothing.
 | Skip the snap version check | change the version comparison to `true` | `collect: wrong version → exit 1, nothing left` |
 | Accept `[^/]+` in the file regex | swap the P8 class for `[^/]+` | the `?query` case of `collect: file URL …` |
 
-Run `bash .github/scripts/lp-build.test.sh | grep FAIL` after each mutation and expect the named case. Restore each with `git checkout -- .github/scripts/lp-build.sh`.
+After each mutation run `bash -n .github/scripts/lp-build.sh` (it must pass; otherwise the mutant is invalid, not killed), then `bash .github/scripts/lp-build.test.sh | grep FAIL`, and expect the named case. Restore each with `git checkout -- .github/scripts/lp-build.sh`.
 
 - [ ] **Step 6: Commit**
 
@@ -476,12 +504,13 @@ git commit -m "ci(w12): lp-build.sh — collect + validate snaps, state record (
 **Interfaces:**
 - Consumes: `lp-build.sh recipe-from-log | state | collect | record-write | record-check` (Tasks 2–3), through `LP_BUILD` (default `$HERE/lp-build.sh`).
 - Produces (the workflow relies on these):
-  - Inputs. Arg 1: arch CSV (unchanged). Env: `LAUNCHPAD_WAIT_MINUTES` (default 90), `LP_POLL_SECONDS` (default 60), `STATE_IN`, `STATE_OUT` (paths; either may be unset), `SNAP_VERSION`, `HEAD_SHA`, `GITHUB_RUN_ATTEMPT`, and `SNAPCRAFT_LOG_DIRS` (space-separated, default `$HOME/.local/state/snapcraft/log $HOME/.cache/snapcraft/log`).
+  - Inputs. Arg 1: arch CSV (unchanged). Env: `LAUNCHPAD_WAIT_MINUTES` (default 90), `LP_POLL_SECONDS` (default 60), `LP_LEG_BUDGET_MINUTES` (default 330, P12), `STATE_IN`, `STATE_OUT` (paths; either may be unset), `SNAP_VERSION`, `HEAD_SHA`, `GITHUB_RUN_ATTEMPT`, and `SNAPCRAFT_LOG_DIRS` (space-separated, default `$HOME/.local/state/snapcraft/log $HOME/.cache/snapcraft/log`).
   - Outputs to `GITHUB_OUTPUT`: `snaps=<n>` (unchanged), `queued=<0|1>`, `lp_build=<web link or recipe page; empty unless queued>`.
   - Still exits 0 always (partial-tolerant, unchanged).
 - Behaviour with exactly one arch (P2). It never calls `snapcraft` while a build is queued:
   1. **Resume.** If `STATE_IN` exists and `record-check "$STATE_IN" <arch> "$HEAD_SHA" --version "$SNAP_VERSION"` passes, set `deadline = now + T*60` and loop. `state` → `built`: `collect` into `.`. If that succeeds, finish (snaps=1). If not, go to Submit. `failed`/`none` → Submit. `queued`/`error`: if `now ≥ deadline`, hand over (keep the record's build and web when the state is `error`), otherwise `sleep $LP_POLL_SECONDS` and ask again. `now` is `date +%s`.
-  2. **Submit.** The existing loop, plus `--launchpad-timeout=$((T*60))`. After an attempt with no valid snap: `recipe-from-log` on the newest `*.log` across `SNAPCRAFT_LOG_DIRS` (by mtime, using `find … -printf '%T@ %p\n' | sort -n | tail -1`, with no `ls` parsing). No recipe → today's retry. Otherwise `state`: `queued`/`error` → hand over and leave the loop (no further submit, D3/P4); `built` → `collect` (P3), and on failure today's retry; `failed`/`none` → today's retry.
+  2. **Submit.** The existing loop, plus `--launchpad-timeout=$((T*60))`. After an attempt with no valid snap: `recipe-from-log` on the newest `*.log` across `SNAPCRAFT_LOG_DIRS` (by mtime, using `find … -printf '%T@ %p\n' | sort -n | tail -1`, with no `ls` parsing). No recipe → today's retry (P11). Otherwise `state`: `queued`/`error` → hand over and leave the loop (no further submit, D3/P4); `built` → `collect` (P3), and on failure today's retry; `failed`/`none` → today's retry (P11).
+  2b. **Leg budget (P12).** `start` = `now` when the script begins; `left` = `start + LP_LEG_BUDGET_MINUTES*60 - now`. Before any submit that is not the leg's first action (a retry, or a submit after Resume), if `left < (T+20)*60`: do not submit. If the last state read was `queued` or `error` with a known recipe, hand over; otherwise log `leg budget: no time for another Launchpad build (<left>s left)` and end with today's result (red, `queued=0`). Before a P3 collect, if `left < 35*60`, hand over the `built` recipe instead. Resume's own wait stays `min(T*60, left - 20*60)`. The budget check before a retry submit is one complete statement on its own line, ending in `# P12 leg budget`.
   3. **Hand over** = `record-write "$STATE_OUT" … "$GITHUB_RUN_ATTEMPT" "$SNAP_VERSION"` (skipped when `STATE_OUT` is unset), `queued=1`, `lp_build=<web or recipe page>`, plus the log line `handed over to Launchpad: <arch> <web>`.
 
 - [ ] **Step 1: Write the failing tests** (extend `remote-build.test.sh`; every existing case is kept as it is)
@@ -493,7 +522,7 @@ New harness `setup_lp <mode>`. Its stub `snapcraft` counts invocations in `$work
 - `collect`: logs the call; if `$work/collect_rc` holds `0` it writes `zwave-js-ui_v1_<arch>.snap` with `OK` into its `<dir>` and prints the path.
 - `recipe-from-log`, `record-write` and `record-check`: `exec` the real `lp-build.sh`.
 
-Stub `sleep` adds its argument to `$work/clock`, and stub `date` prints `$work/clock`.
+Stub `sleep` adds its argument to `$work/clock`, and stub `date` prints `$work/clock`. When `$work/snap_secs` exists, the stub `snapcraft` also adds its number to the clock on each invocation, which models a submit that waited on Launchpad.
 
 Every new case runs as `( cd "$work" && PATH="$work/bin:$PATH" LP_BUILD="$work/bin/lp-build" SNAPCRAFT_LOG_DIRS="$work/logs" GITHUB_OUTPUT="$work/gho" GITHUB_RUN_ATTEMPT=1 HEAD_SHA=$SHA SNAP_VERSION=v1 STATE_OUT="$work/out/lp-queued-amd64.json" RETRY_DELAY=0 bash "$RB" amd64 )`, with `SHA=0123456789abcdef0123456789abcdef01234567`.
 
@@ -517,11 +546,15 @@ Every new case runs as `( cd "$work" && PATH="$work/bin:$PATH" LP_BUILD="$work/b
 | `resume: record + none → fresh submit` (RF3) | states `none`,`queued`, `timeout` | attempts `1` |
 | `resume: collect fails → fresh submit` | states `built`,`queued`, collect_rc 1, `timeout` | attempts `1`; `queued=1` |
 | `resume: record for another head → ignored` | record with another sha | first `state` call is for recipe `…01` (from the submit), not the record's |
+| `budget: no second submit with less than T+20 left` (P12) | `fail1`, states `failed`, `snap_secs` 5400, `LP_LEG_BUDGET_MINUTES=150` | attempts `1`; `queued=0`; output has `leg budget: no time for another Launchpad build` |
+| `budget: room for a second submit` (P12 boundary) | same, `LP_LEG_BUDGET_MINUTES=200` (110 min left after submit 1) | attempts `2` |
+| `budget: resume then failed, too little left → no submit` (P12) | record, states `queued`,`queued`,`failed`, T=3, `LP_LEG_BUDGET_MINUTES=5` | no snapcraft call; clock `120`; `queued=0` |
+| `budget: built after submit with < 35 min left → hand over, no collect` (P12) | `fail1`, states `built`, `snap_secs` 5400, `LP_LEG_BUDGET_MINUTES=120` | no `collect` in `lp.log`; `queued=1`; the record names `…01` |
 
 - [ ] **Step 2: Run the tests and see them fail**
 
 Run: `bash .github/scripts/remote-build.test.sh`
-Expected: the existing cases `ok`, every new case `FAIL`.
+Expected: the existing cases `ok` and `multi-arch keeps today's path: no timeout flag` `ok` (today's script never passes the flag, so this guard holds before and after). Every other new case `FAIL` (review finding 7).
 
 - [ ] **Step 3: Implement the state machine in `remote-build.sh`** as specified in Interfaces. Extend the header comment with a W-12 paragraph: why `--launchpad-timeout` (D2), why queued never resubmits (D3), and why resume goes through the API rather than `--recover` (D4). Mark the single `break` that leaves the submit loop after a hand-over with the comment `# D3: queued is never resubmitted`.
 
@@ -538,7 +571,9 @@ Expected: `All remote-build tests passed.`, and shellcheck prints nothing.
 | Make resume's `queued` branch go to Submit | `resume: queued until T …` (a snapcraft call appears) |
 | Pick the oldest log (`sort -n \| head -1`) | `two submits: record names the second recipe` |
 
-Restore each with `git checkout -- .github/scripts/remote-build.sh`.
+| Delete the budget check before a retry submit (marked `# P12 leg budget`, one complete statement) | `budget: no second submit with less than T+20 left` |
+
+Run `bash -n .github/scripts/remote-build.sh` after each `sed` (it must pass), then the suite. Restore each with `git checkout -- .github/scripts/remote-build.sh`.
 
 - [ ] **Step 6: Commit**
 
@@ -599,7 +634,7 @@ hasnt "rest queued: no failed line"     "$r" "❌ Failed:"
 - [ ] **Step 3: Run the tests and see them fail**
 
 Run: `bash .github/scripts/pr-comment.test.sh`
-Expected: the golden cases `ok` (the 4th arg is ignored today), every queued case `FAIL`.
+Expected: the golden cases `ok` (the 4th arg is ignored today), and `queued all: no failed line` and `queued all: no install command` also `ok` (today's no-publish output has neither). Every other queued case `FAIL` (review finding 7).
 
 - [ ] **Step 4: Implement the 4th argument** per Interfaces. Keep today's code path untouched when the queued list is empty.
 
@@ -608,7 +643,7 @@ Expected: the golden cases `ok` (the 4th arg is ignored today), every queued cas
 Run: `bash .github/scripts/pr-comment.test.sh && shellcheck .github/scripts/pr-comment.sh .github/scripts/pr-comment.test.sh`
 Expected: `All pr-comment tests passed.`, and shellcheck prints nothing.
 
-- [ ] **Step 6: Mutation check** — leave queued archs in the failed list (drop the subtraction). `mixed: arm64 not failed` must turn red. Restore with `git checkout -- .github/scripts/pr-comment.sh`.
+- [ ] **Step 6: Mutation check** — leave queued archs in the failed list (drop the subtraction). Run `bash -n .github/scripts/pr-comment.sh` (it must pass); then `mixed: arm64 not failed` must turn red. Restore with `git checkout -- .github/scripts/pr-comment.sh`.
 
 - [ ] **Step 7: Commit**
 
@@ -629,12 +664,12 @@ git commit -m "ci(w12): PR comment shows archs queued on Launchpad, unchanged ou
 - Produces: `lp-collect.sh`, with env `REPO` (owner/name, required), `GH_TOKEN` (used by `gh`), `LP_COLLECT_MAX_ATTEMPTS` (default 10) and `WORKFLOW_FILE` (default `pr-build-snap.yml`). It prints one line per open PR, `#<N>: <rerun|skip|cap> (<reason>)`, and always exits 0 (P7; a `gh` failure for one PR prints `::warning::#<N>: <what failed>` and moves on). For each PR in `gh api "repos/$REPO/pulls?state=open&base=main&per_page=100"`:
   1. Skip unless `.head.repo.full_name == $REPO` (a fork, or `null` for a deleted fork; controller note 1).
   2. Take the newest run (`max_by(.run_number)`) of `gh api "repos/$REPO/actions/workflows/$WORKFLOW_FILE/runs?head_sha=<head.sha>&event=pull_request&per_page=10"`. Skip if there is none.
-  3. Skip unless `run.head_sha == pr.head.sha`. This is one line ending in `# D12 head sha`.
+  3. Skip unless `run.head_sha == pr.head.sha`. This is one complete statement on its own line: `[ "$run_head" = "$pr_head" ] || { say "$n" skip "run head is not the PR head"; continue; }   # D12 head sha`.
   4. Skip unless `status == "completed" && conclusion == "failure"`.
-  5. If `run_attempt ≥ LP_COLLECT_MAX_ATTEMPTS`, print `::warning::#<N>: run <id> reached attempt <n>; the collector stops re-running it — re-run by hand if Launchpad has finished.` and `#<N>: cap (…)`.
   6. List `gh api "repos/$REPO/actions/runs/<id>/artifacts?per_page=100"` and keep those with `.expired == false`, a name matching `^lp-queued-(<allowed archs>)$` and `size_in_bytes ≤ 4096`; for each name keep the highest `.id`. Download each with `gh api "repos/$REPO/actions/artifacts/<aid>/zip" > <tmp>/<name>.zip` and `unzip -p … <name>.json > <tmp>/<name>.json`.
   7. Keep the records for which `record-check <file> <arch> <run.head_sha> --attempt <run.run_attempt>` passes. If none pass, skip (a genuine failure, or a stale record).
-  8. For each kept record run `state <recipe> <arch>`. If every one is `built`, `failed` or `none`, call `gh api -X POST "repos/$REPO/actions/runs/<id>/rerun-failed-jobs"` and print `#<N>: rerun (<arch>=<state>,…)`. Otherwise print `#<N>: skip (waiting: <arch>=<state>,…)`.
+  8. For each kept record run `state <recipe> <arch>`. If every one is `built`, `failed` or `none`, call `gh api -X POST "repos/$REPO/actions/runs/<id>/rerun-failed-jobs"` and print `#<N>: rerun (<arch>=<state>,…)`. Otherwise print `#<N>: skip (waiting: <arch>=<state>,…)`. The cap is checked only at this point (review nit: no warning every 15 min while the build still waits). If every record is final **and** `run_attempt ≥ LP_COLLECT_MAX_ATTEMPTS`, it makes no POST, prints `::warning::#<N>: run <id> reached attempt <n>; the collector stops re-running it — re-run by hand if Launchpad has finished.` and `#<N>: cap (attempt <n>)`.
+  Skip reasons, verbatim (the tests match them): `fork`, `no run`, `run head is not the PR head`, `run not failed`, `no records`, `no valid record for attempt <n>`, `waiting: …`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -650,14 +685,15 @@ The JSON for pulls, runs and artifacts is built with `jq -n` in a helper `world 
 | `rerun when every recorded arch is final` | records amd64+arm64 (attempt 1); `amd64 built`, `arm64 failed` | `gh.log` has exactly one `POST repos/…/runs/111/rerun-failed-jobs`; output `#266: rerun (amd64=built,arm64=failed)` |
 | `rerun when a recorded arch reads none` (RF3) | `amd64 none` | one POST |
 | `skip while one arch is still queued` | `amd64 built`, `arm64 queued` | no POST; `#266: skip (waiting: …arm64=queued…)` |
-| `skip while an arch reads error` (RF1) | `amd64 error` | no POST |
-| `skip: run head ≠ PR head` | run head_sha ≠ PR head; records stamped with the run's head | no POST |
-| `skip: record from an older attempt` | run attempt 2, records attempt 1 | no POST |
-| `skip: invalid record` | record JSON whose recipe is `snapcraft-other-<32hex>` (hand-made, zipped) | no POST |
-| `skip: no records` | failure run, no `lp-queued-*` artifacts | no POST |
-| `skip: run succeeded` / `skip: run in progress` | conclusion `success` / status `in_progress` | no POST, and no artifact listing in `gh.log` |
-| `skip: fork PR` / `skip: deleted fork` | head repo `someone/zwave-js-ui` / `null` | no POST, and no runs listing in `gh.log` |
-| `cap: attempt 10 → no POST, warning` | attempt 10, final states | no POST; output has `::warning::#266: run 111 reached attempt 10` |
+| `skip while an arch reads error` (RF1) | `amd64 error` | no POST; `#266: skip (waiting: amd64=error)` |
+| `skip: run head ≠ PR head` | run head_sha ≠ PR head; records stamped with the run's head | no POST; `#266: skip (run head is not the PR head)` |
+| `skip: record from an older attempt` | run attempt 2, records attempt 1 | no POST; `#266: skip (no valid record for attempt 2)` |
+| `skip: invalid record` | record JSON whose recipe is `snapcraft-other-<32hex>` (hand-made, zipped) | no POST; `#266: skip (no valid record for attempt 1)` |
+| `skip: no records` | failure run, no `lp-queued-*` artifacts | no POST; `#266: skip (no records)` |
+| `skip: run succeeded` / `skip: run in progress` | conclusion `success` / status `in_progress` | no POST; `#266: skip (run not failed)`; no artifact listing in `gh.log` |
+| `skip: fork PR` / `skip: deleted fork` | head repo `someone/zwave-js-ui` / `null` | no POST; `#266: skip (fork)`; no runs listing in `gh.log` |
+| `cap: attempt 10 → no POST, warning` | attempt 10, final states | no POST; `#266: cap (attempt 10)`; output has `::warning::#266: run 111 reached attempt 10` |
+| `cap: no warning while still waiting` (review nit) | attempt 10, `amd64 queued` | no POST; `#266: skip (waiting: amd64=queued)`; no `::warning::` line |
 | `two PRs: one rerun, one skip` | #266 final, #270 queued | exactly one POST, for #266's run |
 | `runs query asks for head_sha and pull_request` | any | `gh.log` GET line contains `head_sha=<sha>` and `event=pull_request` |
 | `gh failure for one PR → warning, others still handled, exit 0` | #266's runs route missing, #270 final | one POST (#270); exit `0`; output has `::warning::#266` |
@@ -665,7 +701,7 @@ The JSON for pulls, runs and artifacts is built with `jq -n` in a helper `world 
 - [ ] **Step 2: Run the tests and see them fail**
 
 Run: `bash .github/scripts/lp-collect.test.sh`
-Expected: every case `FAIL` (no script).
+Expected: every case `FAIL`. Each one asserts a decision line, or a POST, that only the script prints (review finding 7).
 
 - [ ] **Step 3: Implement `.github/scripts/lp-collect.sh`** per Interfaces (`set -uo pipefail`, temp dir under `${RUNNER_TEMP:-$(mktemp -d)}`, removed on exit).
 
@@ -683,7 +719,7 @@ Expected: `All lp-collect tests passed.`, and shellcheck prints nothing.
 | Treat `queued` as final | add `queued` to the final-state test | `skip while one arch is still queued` |
 | Drop the fork check | delete step 1's test | `skip: fork PR` |
 
-Restore with `git checkout -- .github/scripts/`.
+Run `bash -n` on the mutated file after each `sed` (it must pass). Restore with `git checkout -- .github/scripts/`.
 
 - [ ] **Step 6: Commit**
 
@@ -720,11 +756,23 @@ check "lp-collect: triggers = schedule + workflow_dispatch" "schedule,workflow_d
 check "lp-collect: concurrency lp-collect, no cancel" "lp-collect false" "$(yq '.concurrency.group + " " + (.concurrency."cancel-in-progress" | tostring)' "$LC")"
 check "lp-collect: checkout never takes a ref, keeps no token" "0 false" \
   "$(yq '([.jobs[].steps[] | select(.uses == "actions/checkout*") | select(.with.ref)] | length) + " " + ([.jobs[].steps[] | select(.uses == "actions/checkout*") | .with."persist-credentials"][0] | tostring)' "$LC")"
+check "lp-collect: job times out after 10 min (review finding 10)" "10" "$(yq '.jobs.collect."timeout-minutes"' "$LC")"
 check "lp-collect: no \${{ }} inside run:" "0" "$(yq '.jobs[].steps[].run // ""' "$LC" | { grep -cF '${{' || true; })"
 # 4. W-12 wiring in pr-build-snap.yml.
 check "build-publish waits 90 min before handing over (Q2)" "90" "$(yq '.jobs.build-publish.env.LAUNCHPAD_WAIT_MINUTES' "$PB")"
-check "build-publish downloads its state record first" "true" \
-  "$(yq '[.jobs.build-publish.steps[] | select(.uses == "actions/download-artifact*") | select(.with.name == "lp-queued-${{ matrix.arch }}")] | length == 1' "$PB")"
+check "build-publish downloads its state record, only on re-run attempts" "1 \${{ github.run_attempt != '1' }}" \
+  "$(yq '[.jobs.build-publish.steps[] | select(.uses == "actions/download-artifact*") | select(.with.name == "lp-queued-${{ matrix.arch }}")] | (length | tostring) + " " + .[0].if' "$PB")"
+# Step order: record download < Remote-build < record upload (review finding 9).
+dl_i="$(yq '.jobs.build-publish.steps | to_entries | .[] | select(.value.uses == "actions/download-artifact*" and .value.with.name == "lp-queued-${{ matrix.arch }}") | .key' "$PB")"
+rb_i="$(yq '.jobs.build-publish.steps | to_entries | .[] | select(.value.id == "build") | .key' "$PB")"
+up_i="$(yq '.jobs.build-publish.steps | to_entries | .[] | select(.value.uses == "actions/upload-artifact*" and .value.with.name == "lp-queued-${{ matrix.arch }}") | .key' "$PB")"
+order=false
+if [ -n "$dl_i" ] && [ -n "$rb_i" ] && [ -n "$up_i" ] && [ "$dl_i" -lt "$rb_i" ] && [ "$rb_i" -lt "$up_i" ]; then order=true; fi
+check "record download < Remote-build < record upload" "true" "$order"
+# spec §8 timeout guard under P2: --launchpad-timeout is passed only for one arch (review finding 9).
+check "Remote-build runs remote-build.sh with exactly one arch" \
+  '.github/scripts/remote-build.sh "$ARCH" | ${{ matrix.arch }}' \
+  "$(yq '.jobs.build-publish.steps[] | select(.id == "build") | (.run | sub("\n$"; "")) + " | " + .env.ARCH' "$PB")"
 check "build-publish uploads the record: overwrite, 14 days" "true 14" \
   "$(yq '.jobs.build-publish.steps[] | select(.with.name == "lp-queued-${{ matrix.arch }}" and .uses == "actions/upload-artifact*") | (.with.overwrite | tostring) + " " + (.with."retention-days" | tostring)' "$PB")"
 check "report exposes queued" "true" "$(yq '.jobs.report.outputs | has("queued")' "$PB")"
@@ -737,7 +785,7 @@ check "gate names a queue, not a failure (Q1)" "true" \
 - [ ] **Step 2: Run the tests and see them fail**
 
 Run: `bash .github/scripts/workflows.test.sh`
-Expected: checks 1–2 `ok`, every W-12 check `FAIL`.
+Expected: checks 1–2 `ok`. Two W-12 guards are already `ok`, because they hold on today's files and must stay true: `lp-collect: no ${{ }} inside run:` (with no file, `grep -c` counts 0) and `gate job id unchanged, no display name`. Every other W-12 check `FAIL` (review finding 7).
 
 - [ ] **Step 3: Create `.github/workflows/lp-collect.yml`**
 
@@ -766,6 +814,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
+    timeout-minutes: 10      # gh api has no timeout; a hung tick must not hold the next ones (no cancel-in-progress)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -781,7 +830,7 @@ jobs:
 
 `build-publish`:
 - Job `env:` gains `LAUNCHPAD_WAIT_MINUTES: '90'   # W-12 D5/Q2: hand over to the collector after 90 min`.
-- Before `Remote-build`, a download step: `name: Launchpad state record from an earlier attempt (W-12)`, `uses: actions/download-artifact@v8`, `continue-on-error: true` (attempt 1 has none), `with: {name: lp-queued-${{ matrix.arch }}, path: ${{ runner.temp }}/lp-state-in}`.
+- Before `Remote-build`, a download step: `name: Launchpad state record from an earlier attempt (W-12)`, `if: ${{ github.run_attempt != '1' }}` (attempt 1 never has a record, and downloading by name would put an error annotation on every normal build; review finding 4), `uses: actions/download-artifact@v8`, `continue-on-error: true` (a re-run of a leg that never handed over has none), `with: {name: lp-queued-${{ matrix.arch }}, path: ${{ runner.temp }}/lp-state-in}`.
 - The `Remote-build` step gains `env:` `ARCH: ${{ matrix.arch }}`, `SNAP_VERSION: ${{ needs.meta.outputs.version }}`, `HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}`, `STATE_IN: ${{ runner.temp }}/lp-state-in/lp-queued-${{ matrix.arch }}.json`, `STATE_OUT: ${{ runner.temp }}/lp-state-out/lp-queued-${{ matrix.arch }}.json`, and its `run:` becomes `.github/scripts/remote-build.sh "$ARCH"` (P10).
 - After `Remote-build`, an upload step: `name: Record the queued Launchpad build (W-12)`, `if: ${{ steps.build.outputs.queued == '1' }}`, `uses: actions/upload-artifact@v7`, `with: {name: lp-queued-${{ matrix.arch }}, path: ${{ runner.temp }}/lp-state-out/lp-queued-${{ matrix.arch }}.json, retention-days: 14, if-no-files-found: error, overwrite: true}`.
 - `Require this arch to have published` gets `env:` `ARCH`, `PUBLISH: ${{ steps.publish.outcome }}`, `SNAPS: ${{ steps.build.outputs.snaps }}`, `QUEUED: ${{ steps.build.outputs.queued }}`, `LP_BUILD: ${{ steps.build.outputs.lp_build }}`. The rewritten `run:` prints the Global Constraints leg message when `QUEUED=1`, today's message otherwise, and `exit 1` in both cases (D7).
@@ -807,6 +856,12 @@ Expected: no shellcheck output; every suite ends with `All … passed.`. Also ru
 | Add `pull-requests: write` to `lp-collect.yml` | `lp-collect: permissions exactly D9` |
 | Remove `overwrite: true` from the record upload | `build-publish uploads the record: overwrite, 14 days` |
 | Change `LAUNCHPAD_WAIT_MINUTES` to `'2'` | `build-publish waits 90 min …` |
+| Drop the record download's `if:` | `build-publish downloads its state record, only on re-run attempts` |
+| Move the record download below `Remote-build` | `record download < Remote-build < record upload` |
+| Change the build step's `run:` to `remote-build.sh "$ARCHS_CSV"` | `Remote-build runs remote-build.sh with exactly one arch` |
+| Remove `timeout-minutes: 10` from `lp-collect.yml` | `lp-collect: job times out after 10 min` |
+
+After each edit, `yq '.' <file> >/dev/null` must pass (the YAML still parses), so the mutant is a real one.
 
 Restore with `git checkout -- .github/workflows/`.
 
@@ -842,13 +897,14 @@ for m in "lp-build.sh:s/'Needs building'|//:lp-build.test.sh:D6: Needs building 
          "lp-collect.sh:/# D12 head sha/d:lp-collect.test.sh:skip: run head ≠ PR head"; do
   IFS=: read -r file expr test name <<<"$m"
   sed -i "$expr" ".github/scripts/$file"
+  bash -n ".github/scripts/$file" || echo "MUTANT INVALID (syntax): $name"
   bash ".github/scripts/$test" | grep -F "FAIL - $name" || echo "MUTANT SURVIVED: $name"
   git checkout -- ".github/scripts/$file"
 done
 git status --short   # must be empty
 ```
 
-Expected: three `FAIL - …` lines, no `MUTANT SURVIVED`, a clean tree.
+Expected: three `FAIL - …` lines, no `MUTANT SURVIVED` or `MUTANT INVALID`, a clean tree.
 
 - [ ] **Step 3: Whole-branch review** — a fresh reviewer reads `git diff origin/main...HEAD` against the spec and this plan. It checks every anti-goal (spec §3) and every Review Focus line. Then one fix wave and a scoped re-review (the user's default sequence).
 
@@ -878,7 +934,7 @@ The PR runs `helper-tests` (`test`) and `lint-test`. Paste both runs' ids and co
   - for each recorded recipe, the anonymous `curl -4 -fsS "$API/<recipe>/builds" | jq '.total_size, [.entries[].buildstate]'` shows `1` and a state that is not `Cancelled build`.
 
   If a leg ends with no recipe in its log (the Launchpad push itself outlasted 2 minutes), record a `followUp` and tell the controller on the item before retrying with `'5'`.
-- **S4** (the collector, not a human). After Launchpad finishes, the next `lp-collect` tick logs `#<N>: rerun (…)`. Evidence:
+- **S4** (the collector, not a human). This is also the real test of A2 on a `pull_request` run, which the spike could not cover (it re-ran a `push` run). If the POST is refused, or attempt N+1 never starts, apply Task 1 Step 9's A2 = no fallback and ask Joachim there. After Launchpad finishes, the next `lp-collect` tick logs `#<N>: rerun (…)`. Evidence:
   - `gh run list -w lp-collect.yml -L 5`, plus that tick's log;
   - `gh api repos/giaever-online-iot/zwave-js-ui/actions/runs/<id> --jq '{run_attempt, triggering_actor: .triggering_actor.login}'` showing attempt ≥ 2 by `github-actions[bot]`;
   - the re-run legs' `collect` lines and no `snapcraft remote-build` call;
