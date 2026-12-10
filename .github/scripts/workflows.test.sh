@@ -96,5 +96,11 @@ check "gate reads report's missing through env" '${{ needs.report.outputs.missin
 check "gate names a real failure next to a queue (F1)" "true" \
   "$(yq '[.jobs.gate.steps[].run // "" | select(test("Failed on Launchpad: .* — a real build failure; it is retried by the same re-run."))] | length == 1' "$PB")"
 
+# Fix wave F6: remote-build.sh reads LP_BUILD as a script path; the web link must not use that name.
+check "build-publish: no step sets LP_BUILD (F6)" "0" "$(yq '[.jobs.build-publish.steps[] | select(.env | has("LP_BUILD"))] | length' "$PB")"
+# shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
+check "Require-published step takes the web link as LP_LINK (F6)" "true" \
+  "$(yq '[.jobs.build-publish.steps[] | select(.env | has("LP_LINK")) | select(.run | test("\\(\\$LP_LINK\\)"))] | length == 1' "$PB")"
+
 [ "$fail" -eq 0 ] && echo "All workflow tests passed." || echo "Some workflow tests FAILED."
 exit "$fail"

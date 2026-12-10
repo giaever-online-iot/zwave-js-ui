@@ -249,11 +249,11 @@ jobs:
           PUBLISH: ${{ steps.publish.outcome }}
           SNAPS: ${{ steps.build.outputs.snaps }}
           QUEUED: ${{ steps.build.outputs.queued }}
-          LP_BUILD: ${{ steps.build.outputs.lp_build }}
+          LP_LINK: ${{ steps.build.outputs.lp_build }}   # not LP_BUILD: remote-build.sh runs that as a script path
         run: |
           if [ "$PUBLISH" != "success" ]; then
             if [ "$QUEUED" = "1" ]; then
-              echo "::error::$ARCH: queued on Launchpad ($LP_BUILD) — not a build failure. This leg re-runs by itself when Launchpad finishes."
+              echo "::error::$ARCH: queued on Launchpad ($LP_LINK) — not a build failure. This leg re-runs by itself when Launchpad finishes."
             else
               echo "::error::$ARCH: build/publish did not succeed (snaps=$SNAPS, publish=$PUBLISH)."
             fi
