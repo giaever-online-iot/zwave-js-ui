@@ -1,0 +1,52 @@
+{
+  "start": 0,
+  "total_size": 1,
+  "entries": [
+    {
+      "self_link": "https://api.launchpad.net/devel/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f/+build/3381508",
+      "web_link": "https://launchpad.net/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f/+build/3381508",
+      "resource_type_link": "https://api.launchpad.net/devel/#snap_build",
+      "datecreated": "2026-12-10T01:30:28.611796+00:00",
+      "date_started": null,
+      "datebuilt": null,
+      "duration": null,
+      "date_first_dispatched": null,
+      "builder_link": null,
+      "buildstate": "Needs building",
+      "build_log_url": null,
+      "title": "amd64 build of snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f snap package in ubuntu resolute-updates",
+      "dependencies": null,
+      "can_be_rescored": true,
+      "can_be_retried": false,
+      "can_be_cancelled": true,
+      "upload_log_url": null,
+      "distribution_link": "https://api.launchpad.net/devel/ubuntu",
+      "distro_series_link": "https://api.launchpad.net/devel/ubuntu/resolute",
+      "build_request_link": "https://api.launchpad.net/devel/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f/+build-request/123653276",
+      "requester_link": "https://api.launchpad.net/devel/~giaever-online",
+      "snap_link": "https://api.launchpad.net/devel/~giaever-online/giaever-online-craft-remote-build/+snap/snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f",
+      "archive_link": "https://api.launchpad.net/devel/ubuntu/+archive/primary",
+      "distro_arch_series_link": "https://api.launchpad.net/devel/ubuntu/resolute/amd64",
+      "arch_tag": "amd64",
+      "target_architectures": [
+        "amd64"
+      ],
+      "pocket": "Updates",
+      "snap_base_link": "https://api.launchpad.net/devel/+snap-bases/core26",
+      "channels": {
+        "snapcraft": "stable/launchpad-buildd"
+      },
+      "score": 2510,
+      "revision_id": null,
+      "store_upload_status": "Unscheduled",
+      "store_upload_url": null,
+      "store_upload_revision": null,
+      "store_upload_error_message": null,
+      "store_upload_error_messages": [],
+      "build_metadata_url": null,
+      "craft_platform": "amd64",
+      "http_etag": "\"d4ef3f91adec0e04f89a40537f33a36a09e8cbf7-6090700e753934356a2f66f15e1274368214db6a\""
+    }
+  ],
+  "resource_type_link": "https://api.launchpad.net/devel/#snap_build-page-resource"
+}

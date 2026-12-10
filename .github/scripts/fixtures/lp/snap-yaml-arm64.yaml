@@ -1,0 +1,4 @@
+name: zwave-js-ui
+version: v11.27.3
+architectures:
+  - arm64

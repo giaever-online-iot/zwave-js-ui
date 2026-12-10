@@ -1,0 +1,12 @@
+2026-12-10 01:29:04.441 remote:       https://code.launchpad.net/~giaever-online/giaever-online-craft-remote-build/+git/snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f/+ref/main/+register-merge
+2026-12-10 01:29:04.441 remote:
+2026-12-10 01:29:04.472 Trying to get snap recipe 'snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f' (attempt 1/6)
+2026-12-10 01:29:04.839 HTTP Error 404: Not Found
+2026-12-10 01:29:04.839 Response headers:
+2026-12-10 01:29:04.839 ---
+2026-12-10 01:30:08.160 Trying to get snap recipe 'snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f' (attempt 6/6)
+2026-12-10 01:30:08.674 Trying to create snap recipe 'snapcraft-zwave-js-ui-8a4e5d0572bee0bdc458a81c1211063f' (attempt 1/6)
+2026-12-10 01:30:31.537 Monitoring build
+2026-12-10 01:30:31.798 Pending: amd64
+2026-12-10 01:31:02.628 Pending: amd64
+2026-12-10 01:31:33.026 Pending: amd64
