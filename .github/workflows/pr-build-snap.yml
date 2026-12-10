@@ -378,6 +378,7 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
       - name: Require a published build for build-affecting PRs
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -385,27 +386,4 @@ jobs:
           REPORT: ${{ needs.report.result }}
           QUEUED: ${{ needs.report.outputs.queued }}
           MISSING: ${{ needs.report.outputs.missing }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "Not a pull_request event — gate not applicable."; exit 0
-          fi
-          if [ "$BUILD" != "true" ]; then
-            echo "No snap/src/requirements changes — no build required; gate passes."; exit 0
-          fi
-          if [ "$REPORT" = "success" ]; then
-            echo "Build published successfully; gate passes."; exit 0
-          fi
-          # W-12 D8: red while queued, but named as a queue; the collector re-runs it.
-          if [ -n "$QUEUED" ]; then
-            echo "::error::Queued on Launchpad: ${QUEUED//,/, } — not a build failure. This check re-runs by itself when Launchpad finishes; auto-merge stays armed."
-            # F1: an arch that is missing but not queued really failed; never hide it behind the queue.
-            failed="$(comm -23 <(printf '%s' "$MISSING" | tr ',' '\n' | sed '/^$/d' | sort -u) \
-                               <(printf '%s' "$QUEUED"  | tr ',' '\n' | sed '/^$/d' | sort -u) | paste -sd, - || true)"
-            if [ -n "$failed" ]; then
-              echo "::error::Failed on Launchpad: ${failed//,/, } — a real build failure; it is retried by the same re-run."
-            fi
-            exit 1
-          fi
-          echo "::error::This PR changes build inputs but the snap build/publish did not succeed (report=$REPORT). Don't merge until the build is green and published."
-          exit 1
+        run: .github/scripts/gate.sh

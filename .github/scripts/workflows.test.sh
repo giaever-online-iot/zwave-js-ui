@@ -48,6 +48,7 @@ check "block-fork-prs has no branch filter" "false" \
 
 # 3. W-12: the collector holds GITHUB_TOKEN (actions: write) and nothing else (spec D9).
 LC="$WF/lp-collect.yml"; PB="$WF/pr-build-snap.yml"
+GS="$HERE/gate.sh"
 check "lp-collect.yml exists" "true" "$([ -f "$LC" ] && echo true || echo false)"
 check "lp-collect: no secrets." "0" "$({ grep -c 'secrets\.' "$LC" 2>/dev/null || true; })"
 check "lp-collect: permissions exactly D9" '{"actions":"write","contents":"read","pull-requests":"read"}' \
@@ -86,15 +87,27 @@ check "build-publish uploads the record: overwrite, 14 days" "true 14" \
 check "report exposes queued" "true" "$(yq '.jobs.report.outputs | has("queued")' "$PB")"
 check "gate job id unchanged, no display name (required context)" "true false" \
   "$(yq '(.jobs | has("gate") | tostring) + " " + (.jobs.gate | has("name") | tostring)' "$PB")"
-check "gate names a queue, not a failure (Q1)" "true" \
-  "$(yq '[.jobs.gate.steps[].run // "" | select(test("Queued on Launchpad: .* — not a build failure. This check re-runs by itself when Launchpad finishes; auto-merge stays armed."))] | length == 1' "$PB")"
-# Fix wave F1: a real failure next to a queued arch is named as a failure, not hidden behind the queue.
+check "gate.sh names a queue, not a failure (Q1)" "1" \
+  "$({ grep -cF 'Queued on Launchpad: ${QUEUED//,/, } — not a build failure. This check re-runs by itself when Launchpad finishes; auto-merge stays armed.' "$GS" || true; })"
 check "report exposes missing" "true" "$(yq '.jobs.report.outputs | has("missing")' "$PB")"
 # shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
 check "gate reads report's missing through env" '${{ needs.report.outputs.missing }}' \
   "$(yq '.jobs.gate.steps[] | select(.run) | .env.MISSING' "$PB")"
-check "gate names a real failure next to a queue (F1)" "true" \
-  "$(yq '[.jobs.gate.steps[].run // "" | select(test("Failed on Launchpad: .* — a real build failure; it is retried by the same re-run."))] | length == 1' "$PB")"
+check "gate.sh names a real failure next to a queue (F1)" "1" \
+  "$({ grep -cF 'Failed on Launchpad: ${failed//,/, } — a real build failure; it is retried by the same re-run.' "$GS" || true; })"
+check "gate step runs exactly gate.sh" ".github/scripts/gate.sh" \
+  "$(yq '.jobs.gate.steps[] | select(.name == "Require a published build for build-affecting PRs") | .run' "$PB")"
+check "gate step env: five vars, today's values" "EVENT_NAME,BUILD,REPORT,QUEUED,MISSING" \
+  "$(yq '.jobs.gate.steps[] | select(.run) | .env | keys | join(",")' "$PB")"
+# shellcheck disable=SC2016  # literal ${{ }} workflow text, matched as written
+check "gate step env values" '${{ github.event_name }}|${{ needs.changes.outputs.build }}|${{ needs.report.result }}|${{ needs.report.outputs.queued }}|${{ needs.report.outputs.missing }}' \
+  "$(yq '.jobs.gate.steps[] | select(.run) | .env | [.EVENT_NAME, .BUILD, .REPORT, .QUEUED, .MISSING] | join("|")' "$PB")"
+check "gate job's first step is checkout@v7" "actions/checkout@v7" "$(yq '.jobs.gate.steps[0].uses' "$PB")"
+# shellcheck disable=SC2016  # literal ${{ }} workflow text, matched as written
+check "gate needs [changes, report], if always()" 'changes,report ${{ always() }}' \
+  "$(yq '(.jobs.gate.needs | join(",")) + " " + .jobs.gate.if' "$PB")"
+# shellcheck disable=SC2016  # literal ${{ }} workflow text, matched as written
+check "gate: no \${{ }} inside run:" "0" "$(yq '.jobs.gate.steps[].run // ""' "$PB" | { grep -cF '${{' || true; })"
 
 # Fix wave F6: remote-build.sh reads LP_BUILD as a script path; the web link must not use that name.
 check "build-publish: no step sets LP_BUILD (F6)" "0" "$(yq '[.jobs.build-publish.steps[] | select(.env | has("LP_BUILD"))] | length' "$PB")"
