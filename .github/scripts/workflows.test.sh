@@ -59,22 +59,28 @@ check "lp-collect: concurrency lp-collect, no cancel" "lp-collect false" "$(yq '
 check "lp-collect: checkout never takes a ref, keeps no token" "0 false" \
   "$(yq '([.jobs[].steps[] | select(.uses == "actions/checkout*") | select(.with.ref)] | length) + " " + ([.jobs[].steps[] | select(.uses == "actions/checkout*") | .with."persist-credentials"][0] | tostring)' "$LC")"
 check "lp-collect: job times out after 10 min (review finding 10)" "10" "$(yq '.jobs.collect."timeout-minutes"' "$LC")"
+# shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
 check "lp-collect: no \${{ }} inside run:" "0" "$(yq '.jobs[].steps[].run // ""' "$LC" | { grep -cF '${{' || true; })"
 # 4. W-12 wiring in pr-build-snap.yml.
 check "build-publish waits 90 min before handing over (Q2)" "90" "$(yq '.jobs.build-publish.env.LAUNCHPAD_WAIT_MINUTES' "$PB")"
+# shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
 check "build-publish downloads its state record, only on re-run attempts" "1 \${{ github.run_attempt != '1' }}" \
   "$(yq '[.jobs.build-publish.steps[] | select(.uses == "actions/download-artifact*") | select(.with.name == "lp-queued-${{ matrix.arch }}")] | (length | tostring) + " " + .[0].if' "$PB")"
 # Step order: record download < Remote-build < record upload (review finding 9).
+# shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
 dl_i="$(yq '.jobs.build-publish.steps | to_entries | .[] | select(.value.uses == "actions/download-artifact*" and .value.with.name == "lp-queued-${{ matrix.arch }}") | .key' "$PB")"
 rb_i="$(yq '.jobs.build-publish.steps | to_entries | .[] | select(.value.id == "build") | .key' "$PB")"
+# shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
 up_i="$(yq '.jobs.build-publish.steps | to_entries | .[] | select(.value.uses == "actions/upload-artifact*" and .value.with.name == "lp-queued-${{ matrix.arch }}") | .key' "$PB")"
 order=false
 if [ -n "$dl_i" ] && [ -n "$rb_i" ] && [ -n "$up_i" ] && [ "$dl_i" -lt "$rb_i" ] && [ "$rb_i" -lt "$up_i" ]; then order=true; fi
 check "record download < Remote-build < record upload" "true" "$order"
 # spec §8 timeout guard under P2: --launchpad-timeout is passed only for one arch (review finding 9).
+# shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
 check "Remote-build runs remote-build.sh with exactly one arch" \
   '.github/scripts/remote-build.sh "$ARCH" | ${{ matrix.arch }}' \
   "$(yq '.jobs.build-publish.steps[] | select(.id == "build") | (.run | sub("\n$"; "")) + " | " + .env.ARCH' "$PB")"
+# shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
 check "build-publish uploads the record: overwrite, 14 days" "true 14" \
   "$(yq '.jobs.build-publish.steps[] | select(.with.name == "lp-queued-${{ matrix.arch }}" and .uses == "actions/upload-artifact*") | (.with.overwrite | tostring) + " " + (.with."retention-days" | tostring)' "$PB")"
 check "report exposes queued" "true" "$(yq '.jobs.report.outputs | has("queued")' "$PB")"
