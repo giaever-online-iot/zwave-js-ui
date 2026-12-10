@@ -47,7 +47,8 @@ if [ "$np" -eq 0 ] && [ -n "$qlines" ]; then
     printf "⏳ Waiting on Launchpad — nothing is published to \`%s\` yet.\n\n" "$chan"
     print_queued
     if [ -n "$failed" ]; then
-        printf '\n  ❌ Failed: %s — use "Re-run failed jobs" to retry just that arch (no rebuild of the published archs).\n' "$failed"
+        # nothing is published here, so no "(no rebuild of the published archs)" note (F3)
+        printf '\n  ❌ Failed: %s — use "Re-run failed jobs" to retry just that arch.\n' "$failed"
     fi
     exit 0
 fi

@@ -60,6 +60,12 @@ has   "mixed: armhf failed"             "$m" "❌ Failed: armhf —"
 hasnt "mixed: arm64 not failed"         "$m" "❌ Failed: arm64"
 r="$("$PC" "$CH2" amd64,arm64,armhf amd64 "arm64=$W,armhf=$W")"
 hasnt "rest queued: no failed line"     "$r" "❌ Failed:"
+wf="$("$PC" "$CH2" amd64,arm64,armhf "" "arm64=$W")"
+has   "waiting+failed: waiting header"  "$wf" "⏳ Waiting on Launchpad — nothing is published to \`$CH2\` yet."
+has   "waiting+failed: failed line"     "$wf" '  ❌ Failed: amd64, armhf — use "Re-run failed jobs" to retry just that arch.'
+hasnt "waiting+failed: no published-archs note" "$wf" "(no rebuild of the published archs)"
+hasnt "waiting+failed: arm64 not failed" "$wf" "❌ Failed: amd64, arm64"
+has   "mixed: published-archs note kept" "$m" "❌ Failed: armhf — use \"Re-run failed jobs\" to retry just that arch (no rebuild of the published archs)."
 
 [ "$fail" -eq 0 ] && echo "All pr-comment tests passed." || echo "Some pr-comment tests FAILED."
 exit "$fail"
