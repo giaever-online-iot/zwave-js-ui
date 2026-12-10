@@ -87,12 +87,14 @@ check "build-publish uploads the record: overwrite, 14 days" "true 14" \
 check "report exposes queued" "true" "$(yq '.jobs.report.outputs | has("queued")' "$PB")"
 check "gate job id unchanged, no display name (required context)" "true false" \
   "$(yq '(.jobs | has("gate") | tostring) + " " + (.jobs.gate | has("name") | tostring)' "$PB")"
+# shellcheck disable=SC2016  # literal ${...} text of gate.sh, matched as written
 check "gate.sh names a queue, not a failure (Q1)" "1" \
   "$({ grep -cF 'Queued on Launchpad: ${QUEUED//,/, } — not a build failure. This check re-runs by itself when Launchpad finishes; auto-merge stays armed.' "$GS" || true; })"
 check "report exposes missing" "true" "$(yq '.jobs.report.outputs | has("missing")' "$PB")"
 # shellcheck disable=SC2016  # literal ${{ }} / $ARCH workflow text, matched as written
 check "gate reads report's missing through env" '${{ needs.report.outputs.missing }}' \
   "$(yq '.jobs.gate.steps[] | select(.run) | .env.MISSING' "$PB")"
+# shellcheck disable=SC2016  # literal ${...} text of gate.sh, matched as written
 check "gate.sh names a real failure next to a queue (F1)" "1" \
   "$({ grep -cF 'Failed on Launchpad: ${failed//,/, } — a real build failure; it is retried by the same re-run.' "$GS" || true; })"
 check "gate step runs exactly gate.sh" ".github/scripts/gate.sh" \
