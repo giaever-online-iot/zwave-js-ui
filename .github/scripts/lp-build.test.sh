@@ -15,6 +15,7 @@ stub() {
   cat > "$w/bin/curl" <<EOF
 #!/usr/bin/env bash
 out=""; url=""; wfmt=""; all=" \$* "
+printf '%s\n' "\$all" >> "$w/curl.args"
 while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2"; shift 2;; -w) wfmt="\$2"; shift 2;; https://*) url="\$1"; shift;; *) shift;; esac; done
 echo "\$url" >> "$w/curl.log"
 r="\$(awk -F'\t' -v u="\$url" '\$1==u {print \$2; exit}' "$w/routes")"
@@ -140,6 +141,11 @@ check "collect: ok prints the path" "$w/out/zwave-js-ui_v11.27.3_arm64.snap" "$o
 check "collect: ok file exists" "yes" "$([ -f "$w/out/zwave-js-ui_v11.27.3_arm64.snap" ] && echo yes || echo no)"
 check "collect: real-shaped file name lands in dir and matches the publish glob" "zwave-js-ui_v11.27.3_arm64.snap" "$( cd "$w/out" && ls -1 zwave-js-ui*arm64.snap )"
 check "collect: ok leaves no .part" "" "$(find "$w/out" -name '*.part')"
+dl_args="$(grep -F -- "$F_ARM" "$w/curl.args")"; seen=""
+for a in ' -4 ' ' --proto =https ' ' --proto-redir =https '; do
+  case "$dl_args" in *"$a"*) seen="$seen ${a# }";; *) seen="$seen MISSING:${a# }";; esac
+done
+check "collect: download is IPv4 and https-only, redirects too (F4)" " -4  --proto =https  --proto-redir =https " "$seen"
 rm -rf "$w"
 
 w="$(collect_stub v11.27.3 arm64)"; head -c 100000 "$w/good" > "$w/trunc"; : > "$w/routes"

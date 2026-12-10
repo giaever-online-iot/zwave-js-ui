@@ -78,7 +78,7 @@ web_of() { printf '%s' "$LP_SNAP_WEB${1#"$LP_SNAP_API"}"; }
 
 collect_fetch() { # <url> <part> <arch> <version>
   local url="$1" part="$2" arch="$3" version="$4" have_ver have_arch
-  "$HERE/retry.sh" 3 "${LP_RETRY_DELAY:-15}" -- curl -4 -fL --connect-timeout 30 --max-time 600 -o "$part" "$url" || return 1
+  "$HERE/retry.sh" 3 "${LP_RETRY_DELAY:-15}" -- curl -4 -fL --proto =https --proto-redir =https --connect-timeout 30 --max-time 600 -o "$part" "$url" || return 1
   unsquashfs -l "$part" >/dev/null 2>&1 || return 1
   have_ver="$(unsquashfs -cat "$part" meta/snap.yaml 2>/dev/null | yq '.version')" || return 1
   [ "$have_ver" = "$version" ] || return 1
