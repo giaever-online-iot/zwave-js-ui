@@ -12,6 +12,6 @@
 #   uv pip compile --universal --python-version=3.12 --exclude-newer=P7D \
 #     --generate-hashes --output-file=.github/scripts/requirements-store.txt \
 #     .github/scripts/requirements-store.in
-craft-store==3.4.0
+craft-store==3.5.0
 httpx
 pymacaroons
