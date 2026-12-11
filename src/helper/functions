@@ -206,3 +206,19 @@ service_state() {              # "enabled active", "disabled inactive", or "unkn
     line="$(snapctl services "$SNAP_NAME.$SNAP_NAME" 2>/dev/null | awk 'NR==2 { print $2 " " $3 }')"
     echo "${line:-unknown}"
 }
+
+# W-4 D2 (audit D10): make the two data directories owner-only. Directories only, never
+# recursive; never fails (a failing hook makes snapd undo the refresh): a denied chmod logs.
+function secure_data_dirs {
+    local d
+    for d in "${SNAP_DATA:-}" "${SNAP_COMMON:-}"; do
+        [ -n "${d}" ] && [ -d "${d}" ] || continue
+        [ "$(stat -c %a "${d}" 2>/dev/null)" = 700 ] && continue
+        if chmod 700 "${d}" 2>/dev/null; then
+            lprint "${d}: now owner-only"
+        else
+            lprint "could not make ${d} owner-only — other local accounts may read settings.json"
+        fi
+    done
+    return 0
+}

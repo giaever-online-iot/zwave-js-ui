@@ -97,4 +97,24 @@ assert_eq "$(cat "$SNAPCTL_STATE/backup.gdrive-credentials" 2>/dev/null)" "/x.js
 reset_state server.port=8091; run_hook configure; run_hook post-refresh
 assert_not_contains "$(cat "$SNAPCTL_LOG")" "set timezone" "P7: timezone never seeded"
 assert_not_contains "$(cat "$SNAPCTL_LOG")" "set session.cookie-secure" "P7: cookie-secure never seeded"
+# D2: the hooks make SNAP_DATA and SNAP_COMMON owner-only (never recursive; never fail)
+loosen() { /usr/bin/chmod 755 "$SNAP_DATA" "$SNAP_COMMON"; }   # absolute: M5 puts a failing chmod on PATH
+modes()  { stat -c '%a' "$SNAP_DATA" "$SNAP_COMMON" | paste -sd' '; }
+for h in install post-refresh configure; do
+    reset_state "${VALID[@]}"; loosen; run_hook "$h"; assert_status "$?" 0 "M1: $h rc 0"
+    assert_eq "$(modes)" "700 700" "M1: $h -> both dirs 700"
+    assert_contains "$(cat "$LOGGER_LOG")" "$SNAP_DATA: now owner-only" "M1: $h logs the change"
+done
+reset_state "${VALID[@]}" server.port=abc; loosen; run_hook configure; assert_status "$?" 1 "M2: rejected snap set still fails"
+assert_eq "$(modes)" "700 700" "M2: a rejected snap set still tightens the modes"
+reset_state "${VALID[@]}"; run_hook configure   # already 700 from M2
+assert_not_contains "$(cat "$LOGGER_LOG")" "owner-only" "M3: already 700 -> no log line"
+mkdir -p "$SNAP_DATA/sub"; /usr/bin/chmod 755 "$SNAP_DATA/sub"; reset_state "${VALID[@]}"; loosen; run_hook configure
+assert_eq "$(stat -c %a "$SNAP_DATA/sub")" "755" "M4: not recursive"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/chmod"; /usr/bin/chmod +x "$T/bin/chmod"
+reset_state "${VALID[@]}"; loosen; run_hook post-refresh; assert_status "$?" 0 "M5: chmod fails -> post-refresh rc 0"
+assert_contains "$(cat "$LOGGER_LOG")" "could not make $SNAP_DATA owner-only — other local accounts may read settings.json" "M5: failure logged"
+reset_state "${VALID[@]}"; loosen; run_hook install; assert_status "$?" 0 "M5: chmod fails -> install rc 0 (set -e hook)"
+rm -f "$T/bin/chmod"
+( source "$ROOT/src/helper/functions"; SNAP_DATA="$T/missing" SNAP_COMMON="" secure_data_dirs ); assert_status "$?" 0 "M6: missing/unset dir -> rc 0"
 finish
