@@ -91,6 +91,8 @@ the first one: `!! unknown setting "<key>" — remove it with: sudo snap unset z
 line for `mqtt.*` keys: `MQTT broker settings live in settings.json — sudo zwave-js-ui.ui →
 MQTT broker` (only `mqtt.name` is snap config). `sanitize_config` (post-refresh) also unsets
 unknown keys, logging the key, never the value.
+An empty map is no setting and is never reported (W-14): snapd keeps a group whose last key was
+unset as `"session":{}`, and refusing it failed every refresh after `migrate_cookie_secure`.
 Scope: `unknown_config_keys` queries the catalog's namespaces (`server session mqtt timezone
 backup zwave`), so it catches typos and foreign keys inside them (`server.prot`, `mqtt.host`);
 a key under an unknown top-level namespace (`foo.bar`) cannot be enumerated from a hook and
