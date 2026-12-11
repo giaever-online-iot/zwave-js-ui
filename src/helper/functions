@@ -222,3 +222,14 @@ function secure_data_dirs {
     done
     return 0
 }
+
+# W-4 D5/D6 (audit D9): duplicity backend credentials live in a root-only file, one
+# NAME=value per line, parsed (never sourced). The value never travels in argv: writers
+# take it on stdin.
+BACKUP_CRED_NAMES="BACKEND_PASSWORD AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_DEFAULT_REGION AWS_ENDPOINT_URL"
+function backup_env_file { printf '%s' "${SNAP_COMMON}/backup.env"; }
+function backup_cred_allowed {   # <NAME> -> rc 0 iff NAME is one of BACKUP_CRED_NAMES
+    [ -n "${1:-}" ] || return 1
+    case " ${BACKUP_CRED_NAMES} " in *" ${1} "*) return 0 ;; esac
+    return 1
+}

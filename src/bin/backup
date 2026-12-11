@@ -501,6 +501,31 @@ setup_gdrive_env() {
     export GOOGLE_SERVICE_JSON_FILE="$gcred"
 }
 
+# W-4 D5: export the backend credentials in backup.env for duplicity. Parsed line by line,
+# never sourced or eval'd. Never prints a value: a malformed line may be the secret itself.
+load_backup_credentials() {
+    local f line name mode
+    f="$(backup_env_file)"
+    [ -e "$f" ] || return 0
+    if [ "$(stat -c %u "$f" 2>/dev/null)" != "$(id -u)" ]; then
+        ui_err "$f is not owned by $(id -un) — refusing to use it (fix: sudo chown root:root $f)."
+        return 1
+    fi
+    mode="$(stat -c %a "$f" 2>/dev/null)"
+    if [[ "$mode" =~ ^[0-7]+$ ]] && (( 8#$mode & 8#077 )); then
+        chmod 600 "$f" && ui_warn "backup.env: tightened its mode to 600"
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in ''|'#'*) continue ;; esac
+        case "$line" in *=*) ;; *) ui_warn "backup.env: skipped a line that is not NAME=value"; continue ;; esac
+        name="${line%%=*}"
+        if ! [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]]; then ui_warn "backup.env: skipped a line with an invalid name"; continue; fi
+        if ! backup_cred_allowed "$name"; then ui_warn "backup.env: skipped unknown name $name"; continue; fi
+        export "$name=${line#*=}"
+    done < "$f"
+    return 0
+}
+
 build_backup_cmd() {           # $1 source dir -> duplicity backup command string
     # --allow-source-mismatch: the source is $SNAP_DATA/backups, whose path embeds the
     # snap revision (e.g. .../x4/backups). snapd copies it forward on refresh, so the
@@ -563,7 +588,10 @@ main() {
 
     # gdrive credentials (no-op unless configured); status must stay inspectable,
     # so only the duplicity-running subcommands enforce this.
-    case "$sub" in backup|restore|list) setup_gdrive_env || exit 1 ;; esac
+    case "$sub" in backup|restore|list)
+        setup_gdrive_env || exit 1
+        load_backup_credentials || { [ "$sub" = backup ] && record_last_run failed 1; exit 1; } ;;
+    esac
 
     local target; target="$(cfg target)"
     case "$sub" in

@@ -369,4 +369,38 @@ assert_contains "$(cat "$t10c/g3.out")" "could not start gpg-agent — on kernel
 assert_contains "$(usage)" "(needs: sudo snap connect zwave-js-ui:gpg-public-keys)" "G4: usage names gpg-public-keys"
 rm -rf "$t10c"
 
+# D5: backend credentials from $SNAP_COMMON/backup.env, parsed, never sourced
+BE="$SNAP_COMMON/backup.env"
+PW="p=w #x \"q\" \$(touch $SNAP_DATA/pwn) "
+printf '%s\n' '# comment' '' "BACKEND_PASSWORD=$PW" 'AWS_ACCESS_KEY_ID=AKIA' \
+  'NOT_ALLOWED=zzz' 'hunter2-bare-line' 'lower=SECRETLOWER' > "$BE"; chmod 600 "$BE"
+printf '%s' 'AWS_DEFAULT_REGION=eu-north-1' >> "$BE"     # last line without newline
+out="$( load_backup_credentials 2>&1; printf '\n[%s][%s][%s]' "$BACKEND_PASSWORD" "$AWS_ACCESS_KEY_ID" "$AWS_DEFAULT_REGION" )"
+assert_contains "$out" "[$PW][AKIA][eu-north-1]" "K1: values literal (=, #, quotes, \$(), trailing space), last line without newline"
+_rc=0; [ ! -e "$SNAP_DATA/pwn" ] || _rc=1; assert_status "$_rc" 0 "K1: value never executed"
+assert_contains "$out" "skipped unknown name NOT_ALLOWED" "K2: unknown name logged by name"
+assert_contains "$out" "skipped a line that is not NAME=value" "K3: bare line skipped"
+assert_contains "$out" "skipped a line with an invalid name" "K3: odd name skipped"
+assert_not_contains "$out" "hunter2" "K3: bare line content never printed"; assert_not_contains "$out" "SECRETLOWER" "K3: odd-name value never printed"
+assert_not_contains "$out" "zzz" "K2: unknown value never printed"
+out="$( unset NOT_ALLOWED; load_backup_credentials >/dev/null 2>&1; printf '[%s]' "${NOT_ALLOWED:-}" )"; assert_eq "$out" "[]" "K2: unknown name not exported"
+chmod 644 "$BE"; out="$(load_backup_credentials 2>&1)"; assert_status "$?" 0 "K4: loose mode -> still loads"
+assert_eq "$(stat -c %a "$BE")" "600" "K4: mode tightened to 600"; assert_contains "$out" "tightened its mode to 600" "K4: logged"
+FOREIGN='stat() { case "$*" in *%u*) echo 4242 ;; *) command stat "$@" ;; esac; }'
+out="$( eval "$FOREIGN"; load_backup_credentials 2>&1 )"; assert_status "$?" 1 "K5: foreign owner -> refuse"
+rm -f "$BE"; load_backup_credentials >/dev/null 2>&1; assert_status "$?" 0 "K6: no file -> rc 0"
+STUBPY="$SNAP_DATA/py"; DUPLOG="$SNAP_DATA/dup.log"
+printf '#!/usr/bin/env bash\nprintf "ARGV %%s\\n" "$*" >> "%s"; printf "ENV %%s\\n" "${BACKEND_PASSWORD:-}" >> "%s"\n' "$DUPLOG" "$DUPLOG" > "$STUBPY"; chmod +x "$STUBPY"
+mkdir -p "$SNAP_DATA/backups"; : > "$SNAP_DATA/backups/a.zip"
+printf 'BACKEND_PASSWORD=SENTINEL-PW\n' > "$BE"; chmod 600 "$BE"
+for sub in backup list; do
+    : > "$DUPLOG"; ( DUP_PY="$STUBPY" SNAPCTL_backup_target='sftp://u@h/x' SNAPCTL_backup_encrypt=false main $sub ) >/dev/null 2>&1
+    assert_contains "$(cat "$DUPLOG")" "ENV SENTINEL-PW" "K7: $sub exports BACKEND_PASSWORD"
+    assert_not_contains "$(grep '^ARGV' "$DUPLOG")" "SENTINEL-PW" "K7: $sub keeps it out of argv"
+done
+( eval "$FOREIGN"; SNAPCTL_backup_target='sftp://u@h/x' main status ) >/dev/null 2>&1; assert_status "$?" 0 "K7: status does not load (or refuse) credentials"
+( eval "$FOREIGN"; DUP_PY="$STUBPY" SNAPCTL_backup_target='sftp://u@h/x' SNAPCTL_backup_encrypt=false main backup ) >/dev/null 2>&1
+assert_status "$?" 1 "K8: foreign owner -> backup exits 1"; assert_contains "$(cat "$(last_run_file)")" "failed" "K8: backup.last records failed"
+rm -rf "$SNAP_DATA/backups" "$STUBPY" "$DUPLOG"
+
 finish
