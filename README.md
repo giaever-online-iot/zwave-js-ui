@@ -101,7 +101,7 @@ Manage your Z-Wave network from the web interface:
 | `sudo zwave-js-ui.exec` | run in the foreground (debug start-up) |
 | `sudo zwave-js-ui.ui` | interactive navigator — settings, service, interfaces, logs |
 | `sudo zwave-js-ui.logs [zui\|zwjs]` | follow live logs (merged by default) |
-| `zwave-js-ui.backup ...` | ship backups off-box (see --help; most need sudo) |
+| `zwave-js-ui.backup ...` | ship backups off-box, incl. `set-credential`/`unset-credential` for backend passwords (see --help; most need sudo) |
 | `zwave-js-ui.help` | this overview (no sudo) |
 
 The snap also integrates with the `code-server` snap to edit files in the persistent store.
@@ -121,6 +121,17 @@ Only `mqtt.name` is snap config; the broker (host, port, user, password) lives i
 
 Unknown keys inside these namespaces are rejected; `sudo snap unset zwave-js-ui <key>` restores a default.
 Known settings: `zwave-js-ui.help` (common) or `sudo zwave-js-ui.ui` → Settings (all).
+
+## Security
+
+- The data directories (`/var/snap/zwave-js-ui/current` and `/var/snap/zwave-js-ui/common`) are owner-only (root, mode 0700), and the app runs with `umask 077`. Reading logs or backups on the host needs `sudo`, e.g. `sudo tail -f /var/snap/zwave-js-ui/current/*.log`. A backup written to removable media is root-only too; copy it with `sudo`.
+- After the first refresh to this version, run this once to close the previous revision's copy, which snapd keeps with its old modes:
+
+  ```bash
+  sudo chmod 700 /var/snap/zwave-js-ui/[0-9]*/
+  ```
+
+- Backend passwords and keys do not go in `backup.target`. Store them root-only with `sudo zwave-js-ui.backup set-credential BACKEND_PASSWORD` (or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL`) and remove one with `sudo zwave-js-ui.backup unset-credential <NAME>`. A password is never in the URL: `snap set` refuses a target that has one, and a password already in your target is moved to the credentials file at refresh.
 
 ## Interfaces
 
