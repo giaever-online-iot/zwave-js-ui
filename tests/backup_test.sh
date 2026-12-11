@@ -371,7 +371,7 @@ rm -rf "$t10c"
 
 # D5: backend credentials from $SNAP_COMMON/backup.env, parsed, never sourced
 BE="$SNAP_COMMON/backup.env"
-PW="p=w #x \"q\" \$(touch $SNAP_DATA/pwn) "
+PW="\$(touch $SNAP_DATA/pwn) p=w #x \"q\" "
 printf '%s\n' '# comment' '' "BACKEND_PASSWORD=$PW" 'AWS_ACCESS_KEY_ID=AKIA' \
   'NOT_ALLOWED=zzz' 'hunter2-bare-line' 'lower=SECRETLOWER' > "$BE"; chmod 600 "$BE"
 printf '%s' 'AWS_DEFAULT_REGION=eu-north-1' >> "$BE"     # last line without newline
