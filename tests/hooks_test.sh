@@ -140,4 +140,18 @@ rm -f "$T/bin/mktemp"; assert_contains "$(cat "$LOGGER_LOG")" "could not move it
 assert_eq "$(grep -c '^set backup.target' "$SNAPCTL_LOG")" "0" "B5: target not rewritten when the password was not stored"
 reset_state "${VALID[@]}" 'backup.target=sftp://u@h/x'; SNAP="$FS" run_hook post-refresh; assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@h/x" "B6: no password -> untouched"
 assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B6: and nothing logged"
+# D8 end to end (branch review): post-refresh then configure, as one refresh runs them.
+# D8E2/D8E3 need the snapctl fixture to leave an emptied group as {} (like snapd) and unknown_config_keys
+# to ignore an empty map: both come with the W-14 fix (#276); red until that is on this branch.
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:p%40x@127.0.0.1/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "D8E1: post-refresh rc 0"
+assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@127.0.0.1/x" "D8E1: target without the password"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@x" "D8E1: decoded password stored"
+SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E1: the configure that follows exits 0"
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:x%0Ay@127.0.0.1/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "D8E2: post-refresh rc 0"
+_rc=0; [ ! -e "$SNAPCTL_STATE/backup.target" ] || _rc=1; assert_status "$_rc" 0 "D8E2: unmovable target sanitized away"
+assert_eq "$(snapctl get -d backup)" '{"backup":{}}' "D8E2: snapd keeps the emptied group"
+SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E2: the configure that follows exits 0"
+reset_state "${VALID[@]}" 'backup.target=sftp://u@127.0.0.1/x'; snapctl unset backup.target
+assert_eq "$(snapctl get -d backup)" '{"backup":{}}' "D8E3: unset leaves the emptied group"
+SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E3: configure after snap unset backup.target exits 0"
 finish
