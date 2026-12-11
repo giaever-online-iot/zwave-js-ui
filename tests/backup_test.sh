@@ -406,6 +406,33 @@ printf 'BACKEND_PASSWORD=crlf-pw\r\nAWS_DEFAULT_REGION=eu-north-1\r\n' > "$BE"; 
 out="$( unset BACKEND_PASSWORD AWS_DEFAULT_REGION; load_backup_credentials >/dev/null 2>&1; printf '[%s][%s]' "$BACKEND_PASSWORD" "$AWS_DEFAULT_REGION" )"
 assert_eq "$out" "[crlf-pw][eu-north-1]" "K9: CRLF line ends are stripped"; rm -f "$BE"
 
+# D8 (branch review): an imap(s) target's BACKEND_PASSWORD is also given to duplicity as IMAP_PASSWORD
+printf 'BACKEND_PASSWORD=imap-sentinel\n' > "$BE"; chmod 600 "$BE"
+imap_probe() {   # $1 target -> yes/no/unset for IMAP_PASSWORD == BACKEND_PASSWORD, never the value
+    ( unset IMAP_PASSWORD; export SNAPCTL_backup_target="$1"; load_backup_credentials >/dev/null 2>&1
+      if [ -z "${IMAP_PASSWORD+x}" ]; then printf unset; elif [ "$IMAP_PASSWORD" = "$BACKEND_PASSWORD" ]; then printf yes; else printf no; fi )
+}
+assert_eq "$(imap_probe 'imaps://u@h/INBOX')" "yes" "I1: imaps target -> IMAP_PASSWORD = BACKEND_PASSWORD"
+assert_eq "$(imap_probe 'imap://u@h/INBOX')" "yes" "I1: imap target -> IMAP_PASSWORD = BACKEND_PASSWORD"
+assert_eq "$(imap_probe 'IMAP://u@h/INBOX')" "yes" "I2: upper-case scheme"
+assert_eq "$(imap_probe 'ImapS://u@h/INBOX')" "yes" "I2: mixed-case scheme"
+assert_eq "$(imap_probe 'sftp://u@h/x')" "unset" "I3: sftp target -> IMAP_PASSWORD stays unset"
+out="$( export IMAP_PASSWORD=preset SNAPCTL_backup_target='imaps://u@h/INBOX'; load_backup_credentials >/dev/null 2>&1; [ "$IMAP_PASSWORD" = preset ] && printf kept || printf overwritten )"
+assert_eq "$out" "kept" "I4: an IMAP_PASSWORD already set is kept"
+out="$( export IMAP_PASSWORD='' SNAPCTL_backup_target='imaps://u@h/INBOX'; load_backup_credentials >/dev/null 2>&1; [ "$IMAP_PASSWORD" = "$BACKEND_PASSWORD" ] && printf filled || printf empty )"
+assert_eq "$out" "filled" "I4: an empty IMAP_PASSWORD is filled"
+printf 'AWS_DEFAULT_REGION=eu-north-1\n' > "$BE"; chmod 600 "$BE"
+assert_eq "$(imap_probe 'imaps://u@h/INBOX')" "unset" "I5: no BACKEND_PASSWORD -> IMAP_PASSWORD stays unset"
+printf 'BACKEND_PASSWORD=SENTINEL-IMAP\n' > "$BE"; chmod 600 "$BE"
+STUBPY="$SNAP_DATA/py"; DUPLOG="$SNAP_DATA/dup.log"
+printf '#!/usr/bin/env bash\nprintf "ARGV %%s\\n" "$*" >> "%s"; printf "ENV %%s\\n" "${IMAP_PASSWORD:-}" >> "%s"\n' "$DUPLOG" "$DUPLOG" > "$STUBPY"; chmod +x "$STUBPY"
+mkdir -p "$SNAP_DATA/backups"; : > "$SNAP_DATA/backups/a.zip"; : > "$DUPLOG"
+out="$( unset IMAP_PASSWORD; DUP_PY="$STUBPY" SNAPCTL_backup_target='imaps://u@h/INBOX' SNAPCTL_backup_encrypt=false main backup 2>&1 )"
+assert_contains "$(cat "$DUPLOG")" "ENV SENTINEL-IMAP" "I6: duplicity sees IMAP_PASSWORD in its environment"
+assert_not_contains "$(grep '^ARGV' "$DUPLOG")" "SENTINEL-IMAP" "I6: kept out of argv"
+assert_not_contains "$out" "SENTINEL-IMAP" "I6: kept out of output"
+rm -rf "$SNAP_DATA/backups" "$STUBPY" "$DUPLOG" "$BE"
+
 # D6: set-credential / unset-credential write backup.env atomically; status lists names only
 rm -f "$BE"
 printf '%s\n' 'pw with = and #' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1; assert_status "$?" 0 "W1: set via stdin"

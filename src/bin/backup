@@ -27,7 +27,8 @@ Usage: ${SNAP_NAME}.backup [restore [<time>] [--into <dir>] | list | status | li
   import-key  import a GPG public key (armored, on stdin) into the snap keyring + set encrypt-key (sudo)
   create-key  generate a backup keypair in the snap keyring + set encrypt-key (sudo)
   export-key  export the snap keyring's private key to move it to your host/offline (sudo)
-  set-credential <NAME>    store a backend credential (prompted, or one line on stdin) in a root-only file (sudo)
+  set-credential <NAME>    store a backend credential (prompted, or one line on stdin) in a root-only file (sudo);
+                           BACKEND_PASSWORD is also given to duplicity as IMAP_PASSWORD for imap/imaps targets
   unset-credential <NAME>  remove it (sudo)
   -h|--help   this help
 
@@ -529,6 +530,10 @@ load_backup_credentials() {
         if ! backup_cred_allowed "$name"; then ui_warn "backup.env: skipped unknown name $name"; continue; fi
         export "$name=${line#*=}"
     done < "$f"
+    # duplicity's imap backend reads only the URL password or IMAP_PASSWORD (D8 moves it out of the URL)
+    if [ -n "${BACKEND_PASSWORD:-}" ] && [ -z "${IMAP_PASSWORD:-}" ]; then
+        case "$(cfg target)" in [iI][mM][aA][pP]://*|[iI][mM][aA][pP][sS]://*) export IMAP_PASSWORD="$BACKEND_PASSWORD" ;; esac
+    fi
     return 0
 }
 
