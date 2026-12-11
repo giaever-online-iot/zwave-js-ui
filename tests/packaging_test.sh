@@ -58,7 +58,8 @@ assert_contains "$(yq -p json '.packageRules[] | select(.matchPackageNames[0] ==
 # D16: docs
 for _p in "owner-only" "sudo chmod 700 /var/snap/zwave-js-ui/[0-9]*/" "set-credential BACKEND_PASSWORD" "unset-credential" "never in the URL"; do
     assert_contains "$(cat "$R")" "$_p" "D16: README has: $_p"; done
-for _p in secure_data_dirs "umask 077" backup.env migrate_backup_password "before \`sanitize_config\`" source-commit pinGitHubActionDigests "sudo tail -f" "no \`\${{ }}\` inside \`run:\`" "minimumReleaseAge"; do
+for _p in secure_data_dirs "umask 077" backup.env migrate_backup_password "before \`sanitize_config\`" source-commit pinGitHubActionDigests "sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'" "no \`\${{ }}\` inside \`run:\`" "minimumReleaseAge"; do
     assert_contains "$(cat "$C")" "$_p" "D16: CLAUDE.md has: $_p"; done
+assert_contains "$(cat "$R")" "sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'" "D16: README has the host-shell tail"
 assert_not_contains "$(cat "$C")" $'\ntail -f $SNAP_DATA' "D16: unprivileged tail fallback gone"
 finish

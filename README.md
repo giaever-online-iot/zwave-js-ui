@@ -124,7 +124,7 @@ Known settings: `zwave-js-ui.help` (common) or `sudo zwave-js-ui.ui` → Setting
 
 ## Security
 
-- The data directories (`/var/snap/zwave-js-ui/current` and `/var/snap/zwave-js-ui/common`) are owner-only (root, mode 0700), and the app runs with `umask 077`. Reading logs or backups on the host needs `sudo`, e.g. `sudo tail -f /var/snap/zwave-js-ui/current/*.log`. A backup written to removable media is root-only too; copy it with `sudo`.
+- The data directories (`/var/snap/zwave-js-ui/current` and `/var/snap/zwave-js-ui/common`) are owner-only (root, mode 0700), and the app runs with `umask 077`. Reading logs or backups on the host needs `sudo`, e.g. `sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'`. A backup written to removable media is root-only too; copy it with `sudo`.
 - After the first refresh to this version, run this once to close the previous revision's copy, which snapd keeps with its old modes:
 
   ```bash
