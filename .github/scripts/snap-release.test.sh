@@ -63,4 +63,11 @@ check "latest-targets cand-ahead"   "latest/edge"                  "$("$SR" late
 check "latest-targets backport"     ""                             "$("$SR" latest-targets v11.19.0 v11.20.0 v11.20.0)"
 check "latest-targets empty-floors" "latest/candidate latest/edge" "$("$SR" latest-targets v11.20.0 "" "")"
 
+for v in v11.26.1 v0.0.0 v12.10.300; do check "is-release-version $v" yes "$("$SR" is-release-version "$v")"; done
+# shellcheck disable=SC2016  # literal $( ) text is the test input
+for v in v11.26 11.26.1 'v11.26.1;id' 'v11.26.1-$(x)' 'v11.26.1 ' '' $'v1.2.3\nv1.2.4'; do check "is-release-version [$v]" no "$("$SR" is-release-version "$v")"; done
+check "is-arch-list ok"     yes "$("$SR" is-arch-list amd64,arm64,armhf)"
+# shellcheck disable=SC2016  # literal $( ) text is the test input
+for a in '' 'amd64,' 'amd64,ARM64' 'amd64;id' 'amd64,arm 64' '$(x)'; do check "is-arch-list [$a]" no "$("$SR" is-arch-list "$a")"; done
+
 exit "$fail"

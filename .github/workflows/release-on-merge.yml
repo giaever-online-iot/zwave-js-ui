@@ -39,24 +39,30 @@ jobs:
 
       - name: Resolve version / track
         id: meta
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           V="$(yq '.version' snap/snapcraft.yaml)"
-          TRACK="$(.github/scripts/snap-release.sh version-to-track "$V")"
+          SR=.github/scripts/snap-release.sh
+          [ "$("$SR" is-release-version "$V")" = yes ] || { echo "::error::snap/snapcraft.yaml version must look like v1.2.3 (refusing to release)."; exit 1; }
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::the PR number is not a number."; exit 1; }
+          TRACK="$("$SR" version-to-track "$V")"
           {
             echo "version=$V"
             echo "track=$TRACK"
-            echo "pr=${{ github.event.pull_request.number }}"
+            echo "pr=$PR_NUMBER"
           } >> "$GITHUB_OUTPUT"
 
       - name: Promote PR revisions to release channels
+        env:
+          V: ${{ steps.meta.outputs.version }}
+          TRACK: ${{ steps.meta.outputs.track }}
+          PR: ${{ steps.meta.outputs.pr }}
         run: |
           set -euo pipefail
           SR=.github/scripts/snap-release.sh
           SNAP="$SNAP_NAME"
-          V="${{ steps.meta.outputs.version }}"
-          TRACK="${{ steps.meta.outputs.track }}"
-          PR="${{ steps.meta.outputs.pr }}"
           BRANCH="$TRACK/edge/pr-$PR"
 
           INFO="$(snapcraft status "$SNAP")"

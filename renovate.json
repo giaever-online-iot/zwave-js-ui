@@ -18,7 +18,7 @@
         "/^snap/snapcraft\\.yaml$/"
       ],
       "matchStrings": [
-        "version: +?['\"]?(?<currentValue>v[^'\"\n]*)['\"]?"
+        "version: +?['\"]?(?<currentValue>v\\d+\\.\\d+\\.\\d+)['\"]?"
       ],
       "depNameTemplate": "zwave-js/zwave-js-ui",
       "datasourceTemplate": "github-releases"

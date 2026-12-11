@@ -119,5 +119,15 @@ check "build-publish: no step sets LP_BUILD (F6)" "0" "$(yq '[.jobs.build-publis
 check "Require-published step takes the web link as LP_LINK (F6)" "true" \
   "$(yq '[.jobs.build-publish.steps[] | select(.env | has("LP_LINK")) | select(.run | test("\\(\\$LP_LINK\\)"))] | length == 1' "$PB")"
 
+# 5. No ${{ }} expression inside shell or github-script code: values reach scripts via env: (W-4 D10, audit D12).
+offenders=""
+for f in "$WF"/*.yml "$WF"/*.yaml; do
+  [ -e "$f" ] || continue
+  # shellcheck disable=SC2016  # literal ${{ is the grep pattern
+  n="$( { yq '.jobs[].steps[] | select(has("run")) | .run' "$f"; yq '.jobs[].steps[] | select(.with.script != null) | .with.script' "$f"; } | grep -c '\${{' )"
+  [ "$n" = 0 ] || offenders="$offenders $(basename "$f"):$n"
+done
+check "no \${{ }} inside run: or with.script:" "" "${offenders# }"
+
 [ "$fail" -eq 0 ] && echo "All workflow tests passed." || echo "Some workflow tests FAILED."
 exit "$fail"

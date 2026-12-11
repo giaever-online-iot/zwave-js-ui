@@ -34,13 +34,16 @@ jobs:
           fetch-depth: 0
       - name: Detect build-affecting changes
         id: f
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           # workflow_dispatch has no PR diff — treat it as a (build-only) build.
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "build=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          base="${{ github.event.pull_request.base.sha }}"
+          base="$BASE_SHA"
           if git diff --name-only "$base" HEAD | grep -qE '^(snap/|src/|requirements-duplicity\.txt$)'; then
             echo "build=true"  >> "$GITHUB_OUTPUT"
           else
@@ -66,6 +69,9 @@ jobs:
           TRACK="$(.github/scripts/snap-release.sh version-to-track "$V")"
           ARCHS_JSON="$(yq -o=json -I=0 '.platforms | keys' snap/snapcraft.yaml)"
           ARCHS_CSV="$(yq '.platforms | keys | join(",")' snap/snapcraft.yaml)"
+          SR=.github/scripts/snap-release.sh
+          [ "$("$SR" is-release-version "$V")" = yes ] || { echo "::error::snap/snapcraft.yaml version must look like v1.2.3 (refusing to build)."; exit 1; }
+          [ "$("$SR" is-arch-list "$ARCHS_CSV")" = yes ] || { echo "::error::snap/snapcraft.yaml platforms must be lower-case architecture names (refusing to build)."; exit 1; }
           {
             echo "version=$V"
             echo "track=$TRACK"
@@ -101,9 +107,10 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" .github/scripts/snap-create-track.py --check
           { snapcraft whoami 2>/dev/null || true; } | bash .github/scripts/store-login-expiry.sh SNAPCRAFT_STORE_CREDENTIALS 30
       - name: Ensure version track exists
+        env:
+          TRACK: ${{ needs.meta.outputs.track }}
         run: |
           set -euo pipefail
-          TRACK="${{ needs.meta.outputs.track }}"
           # Listing tracks uses the macaroon; skip create if it already exists.
           if snapcraft tracks "$SNAP_NAME" | awk 'NR>1{print $1}' | grep -qx "$TRACK"; then
             echo "Track $TRACK already exists."
@@ -139,10 +146,12 @@ jobs:
       - name: Install snapcraft
         run: sudo snap install snapcraft --classic
       - name: Configure Launchpad credentials
+        env:
+          LAUNCHPAD_CREDENTIALS: ${{ secrets.LAUNCHPAD_CREDENTIALS }}
         run: |
           set -euo pipefail
           mkdir -p ~/.local/share/snapcraft
-          printf '%s\n' "${{ secrets.LAUNCHPAD_CREDENTIALS }}" > ~/.local/share/snapcraft/launchpad-credentials
+          printf '%s\n' "$LAUNCHPAD_CREDENTIALS" > ~/.local/share/snapcraft/launchpad-credentials
       # GitHub runners have no working IPv6 route, but launchpad.net publishes AAAA
       # records — so snapcraft's artifact download intermittently dies with
       # "[Errno 101] Network is unreachable" when a fetch resolves IPv6 first (seen
@@ -184,21 +193,24 @@ jobs:
         id: publish
         # PR-only (no PR number on dispatch) and only with a valid snap + a track.
         if: ${{ github.event_name == 'pull_request' && needs.ensure-track.result == 'success' && steps.build.outputs.snaps != '0' }}
+        env:
+          TRACK: ${{ needs.meta.outputs.track }}
+          PR: ${{ github.event.pull_request.number }}
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          TRACK="${{ needs.meta.outputs.track }}"
-          PR="${{ github.event.pull_request.number }}"
           # Branch pr-<PR>, not the bare number: store branch names must be >= 2 chars.
           CHAN="$TRACK/edge/pr-$PR"
-          ARCH="${{ matrix.arch }}"
           f="$(ls -1 "${SNAP_NAME}"*"${ARCH}".snap 2>/dev/null | head -n1 || true)"
           if [ -z "$f" ]; then echo "::error::No snap artifact for ${ARCH}."; exit 1; fi
           echo "Uploading $f -> $CHAN"
           .github/scripts/retry.sh 3 15 -- snapcraft upload "$f" --release="$CHAN"
       - name: Mark published
         if: ${{ steps.publish.outcome == 'success' }}
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          mkdir -p out && : > "out/uploaded-${{ matrix.arch }}"
+          mkdir -p out && : > "out/uploaded-$ARCH"
       - name: Upload published marker
         if: ${{ steps.publish.outcome == 'success' }}
         uses: actions/upload-artifact@v7
@@ -217,12 +229,14 @@ jobs:
           if-no-files-found: error
       - name: Capture snapcraft log on failure
         if: ${{ always() && steps.build.outputs.snaps == '0' }}
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           shopt -s nullglob
           logs=( ~/.local/state/snapcraft/log/*.log ~/.cache/snapcraft/log/*.log )
-          out="${RUNNER_TEMP}/buildlog-${{ matrix.arch }}.txt"; : > "$out"
+          out="${RUNNER_TEMP}/buildlog-${ARCH}.txt"; : > "$out"
           if [ ${#logs[@]} -eq 0 ]; then
-            echo "(no snapcraft log files found for ${{ matrix.arch }})" >> "$out"
+            echo "(no snapcraft log files found for ${ARCH})" >> "$out"
           else
             for f in "${logs[@]}"; do { echo "===== $f ====="; cat "$f"; } >> "$out"; done
           fi
