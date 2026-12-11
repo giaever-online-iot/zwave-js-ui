@@ -91,6 +91,18 @@ assert_contains "$(cat "$LOGGER_LOG")" "session.cookie-secure: removed (needs se
 run_hook configure; assert_status "$?" 0 "P6b: the configure run that follows passes"
 reset_state server.port=8091 server.ssl=false session.cookie-secure=false; run_hook post-refresh   # marker from P6b present
 assert_not_contains "$(cat "$SNAPCTL_LOG")" "unset session.cookie-secure" "P6c: marker present -> a deliberate false is kept"
+# W-14: snapd keeps a group whose last setting was unset as an empty map ("session":{}); the cabin Pi's
+# refresh (server.ssl=false, session.cookie-secure=false) failed configure on it and snapd rolled back.
+reset_state server.port=8091 server.ssl=false; snapctl set session.cookie-secure=false; snapctl unset session.cookie-secure
+assert_eq "$(snapctl get -d session)" '{"session":{}}' "W14-F: fake snapctl keeps the emptied group, like snapd"
+snapctl unset session; assert_eq "$(snapctl get -d session)" '{}' "W14-F: unsetting the group itself removes it"
+rm -f "$CMIG"; reset_state server.port=8091 server.ssl=false session.cookie-secure=false; run_hook post-refresh; assert_status "$?" 0 "W14-1: post-refresh rc 0"
+assert_contains "$(snapctl get -d session)" '"session":{}' "W14-1: the migration leaves session as an empty map"
+run_hook configure; assert_status "$?" 0 "W14-1: the refresh's configure passes on the empty session group"
+assert_not_contains "$(cat "$T/stderr")" "unknown setting" "W14-1: no unknown-setting error"
+reset_state "${VALID[@]}"; snapctl unset session.cookie-secure; run_hook configure; assert_status "$?" 0 "W14-2: snap unset session.cookie-secure (its own hint) passes configure"
+reset_state "${VALID[@]}" session.bogus=1; snapctl unset session.cookie-secure; run_hook configure; assert_status "$?" 1 "W14-3: a stray key in the group is still refused"
+assert_contains "$(cat "$T/stderr")" 'unknown setting "session.bogus"' "W14-3: names the stray key"
 reset_state "${VALID[@]}" backup.gdrive-credentials=/x.json; run_hook configure; assert_status "$?" 0 "G1: backup.gdrive-credentials is a known key (configure rc 0)"
 run_hook post-refresh; assert_not_contains "$(cat "$SNAPCTL_LOG")" "unset backup.gdrive-credentials" "G1: post-refresh leaves it alone"
 assert_eq "$(cat "$SNAPCTL_STATE/backup.gdrive-credentials" 2>/dev/null)" "/x.json" "G1: value kept"

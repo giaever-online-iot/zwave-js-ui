@@ -65,9 +65,14 @@ assert_eq "$(unknown_config_keys | sort | tr '\n' ' ')" "mqtt.host server.prot "
 _rc=0; snapctl get -d >/dev/null 2>&1 || _rc=1; assert_status "$_rc" 1 "U8: stub refuses get -d without keys, like snapd"
 assert_eq "$(SNAPCTL_D='{}' unknown_config_keys)" "" "U4: empty config -> nothing"; assert_eq "$(SNAPCTL_D='not json' unknown_config_keys 2>/dev/null; echo "rc=$?")" "rc=0" "U4: garbage -> nothing, rc 0"
 assert_eq "$(SNAPCTL_D='{"mqtt":{"name":"a.b=c d"}}' unknown_config_keys)" "" "U5: dotted VALUE is not a key"
-# U9: arrays and empty maps are leaves (snapd cannot unset a numeric path segment like server.l.0)
+# U9: arrays are leaves (snapd cannot unset a numeric path segment like server.l.0); an empty map holds no setting
 _u9="$(SNAPCTL_D='{"server":{"l":[1,2],"e":{},"ea":[],"host":"x"}}' unknown_config_keys | sort | tr '\n' ' ')"
-assert_eq "$_u9" "server.e server.ea server.l " "U9: array/empty-map leaves reported by their own key"
+assert_eq "$_u9" "server.ea server.l " "U9: array leaves reported by their own key, the empty map not at all"
+# W-14: snapd leaves "session":{} after its last key is unset; that is no setting
+assert_eq "$(SNAPCTL_D='{"session":{}}' unknown_config_keys)" "" "W14-U1: empty group reports nothing"
+assert_eq "$(SNAPCTL_D='{"session":{"bogus":1}}' unknown_config_keys)" "session.bogus" "W14-U2: stray key in the group still reported"
+assert_eq "$(SNAPCTL_D='{"server":{"foo":{}}}' unknown_config_keys)" "" "W14-U3: empty map under a known namespace reports nothing"
+assert_eq "$(SNAPCTL_D='{"server":{"foo":{"bar":{}}}}' unknown_config_keys)" "" "W14-U4: nested empty maps report nothing"
 assert_not_contains "$_u9" "server.l.0" "U9: no numeric path segment"
 assert_eq "$(SNAPCTL_server_ssl=false SNAPCTL_session_cookie_secure=true validate_cross_config 2>"$SNAP_COMMON/err"; echo $?)" 1 "X1: cookie true + ssl false rejected"
 assert_contains "$(cat "$SNAP_COMMON/err")" "!! session.cookie-secure=true needs server.ssl=true (secure cookies only work over HTTPS) — or unset it: sudo snap unset zwave-js-ui session.cookie-secure" "X1: message"
