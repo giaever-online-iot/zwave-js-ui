@@ -277,7 +277,12 @@ in `snap-release.sh` because it is already unit-tested (`snap-release.test.sh`).
 - `store-gateway-login.py`: `client.login(permissions=PERMISSIONS, description=…,
   ttl=…, packages=[endpoints.Package("zwave-js-ui", "snap")])`. No `channels`: creating a
   track is not a channel operation. The docstring's «a scoped … token is unverified»
-  becomes the verification in step S5.
+  becomes the verification in step S5. craft-store's `endpoints.CHARMHUB` accepts only
+  `charm`/`bundle` package types and refuses `snap` locally, before any request (found in
+  the build, W-4 decision 5), so the helper passes `endpoints=` a
+  `dataclasses.replace` copy of `CHARMHUB` with `snap` added to `valid_package_types` — same
+  URLs, `CHARMHUB` itself untouched — and an offline test runs that copy's real
+  `get_token_request` with the helper's package list.
 - `snap-create-track.py --check` also reads `packages` from the gateway's
   `/v1/tokens/whoami` reply: `zwave-js-ui (snap)` only → ok line `credential scoped to
   zwave-js-ui`; null or empty → a `::notice::` `credential is not limited to zwave-js-ui;
