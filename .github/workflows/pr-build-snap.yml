@@ -66,12 +66,12 @@ jobs:
         run: |
           set -euo pipefail
           V="$(yq '.version' snap/snapcraft.yaml)"
-          TRACK="$(.github/scripts/snap-release.sh version-to-track "$V")"
           ARCHS_JSON="$(yq -o=json -I=0 '.platforms | keys' snap/snapcraft.yaml)"
           ARCHS_CSV="$(yq '.platforms | keys | join(",")' snap/snapcraft.yaml)"
           SR=.github/scripts/snap-release.sh
           [ "$("$SR" is-release-version "$V")" = yes ] || { echo "::error::snap/snapcraft.yaml version must look like v1.2.3 (refusing to build)."; exit 1; }
           [ "$("$SR" is-arch-list "$ARCHS_CSV")" = yes ] || { echo "::error::snap/snapcraft.yaml platforms must be lower-case architecture names (refusing to build)."; exit 1; }
+          TRACK="$("$SR" version-to-track "$V")"
           {
             echo "version=$V"
             echo "track=$TRACK"

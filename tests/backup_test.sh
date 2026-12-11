@@ -402,6 +402,9 @@ done
 ( eval "$FOREIGN"; DUP_PY="$STUBPY" SNAPCTL_backup_target='sftp://u@h/x' SNAPCTL_backup_encrypt=false main backup ) >/dev/null 2>&1
 assert_status "$?" 1 "K8: foreign owner -> backup exits 1"; assert_contains "$(cat "$(last_run_file)")" "failed" "K8: backup.last records failed"
 rm -rf "$SNAP_DATA/backups" "$STUBPY" "$DUPLOG"
+printf 'BACKEND_PASSWORD=crlf-pw\r\nAWS_DEFAULT_REGION=eu-north-1\r\n' > "$BE"; chmod 600 "$BE"
+out="$( unset BACKEND_PASSWORD AWS_DEFAULT_REGION; load_backup_credentials >/dev/null 2>&1; printf '[%s][%s]' "$BACKEND_PASSWORD" "$AWS_DEFAULT_REGION" )"
+assert_eq "$out" "[crlf-pw][eu-north-1]" "K9: CRLF line ends are stripped"; rm -f "$BE"
 
 # D6: set-credential / unset-credential write backup.env atomically; status lists names only
 rm -f "$BE"

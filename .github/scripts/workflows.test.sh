@@ -134,4 +134,11 @@ unpinned="$(grep -hE '^\s*(- )?uses:' "$WF"/*.yml | grep -vE 'uses: [A-Za-z0-9_.
 check "every uses: is @<40-hex> # vX.Y.Z" "" "$unpinned"
 
 [ "$fail" -eq 0 ] && echo "All workflow tests passed." || echo "Some workflow tests FAILED."
+# F2: the meta step validates the version before it derives the track from it.
+meta_run="$(yq '.jobs[].steps[] | select(.id == "meta") | .run' "$PB")"
+v_ln="$(printf '%s\n' "$meta_run" | grep -n 'is-release-version' | head -1 | cut -d: -f1)"
+t_ln="$(printf '%s\n' "$meta_run" | grep -n 'version-to-track' | head -1 | cut -d: -f1)"
+check "pr-build-snap meta: is-release-version precedes version-to-track" "true" \
+  "$([ -n "$v_ln" ] && [ -n "$t_ln" ] && [ "$v_ln" -lt "$t_ln" ] && echo true || echo false)"
+
 exit "$fail"
