@@ -280,8 +280,8 @@ parts:
   gum:
     plugin: go
     source: https://github.com/charmbracelet/gum.git
-    # renovate: depName=charmbracelet/gum
-    source-tag: v0.17.0
+    # renovate: depName=charmbracelet/gum tag=v0.17.0
+    source-commit: 6045525ab92f75c169d3c69596844d8748437e37
     build-snaps:
       - go/1.24/stable
     build-environment:

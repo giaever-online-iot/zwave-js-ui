@@ -28,4 +28,38 @@ for _t in integation "full-fledge " "MQTT apis" "«" "Z-wave"; do assert_not_con
 assert_contains "$(cat "$C")" "03:00" "CLAUDE.md: timer time"
 assert_contains "$(cat "$C")" "restored/" "CLAUDE.md: restore destination"
 assert_contains "$(cat "$C")" "unknown_config_keys" "CLAUDE.md: unknown keys"
+RJ="$ROOT/renovate.json"
+assert_contains "$(yq -p json '.extends[]' "$RJ")" "helpers:pinGitHubActionDigests" "D12: pin preset"
+ga="$(yq -p json -o json -I0 '.packageRules[] | select(.matchManagers[0] == "github-actions")' "$RJ")"
+assert_contains "$ga" '"groupName":"GitHub Actions"' "D12: grouped actions rule"; assert_contains "$ga" '"schedule":["before 6am on monday"]' "D12: weekly"
+assert_not_contains "$ga" "automerge" "D12: actions stay manual"
+# D13: gum pinned to a commit; every Renovate regex manager still matches snapcraft.yaml
+assert_eq "$(yq '.parts.gum.source-tag // "none"' "$Y")" "none" "D13: no source-tag"
+_rc=0; [[ "$(yq '.parts.gum.source-commit' "$Y")" =~ ^[0-9a-f]{40}$ ]] || _rc=1; assert_status "$_rc" 0 "D13: 40-hex source-commit"
+out="$(python3 -I - "$RJ" "$Y" <<'PY'
+import json, re, sys
+cfg = json.load(open(sys.argv[1])); text = open(sys.argv[2]).read()
+for m in cfg["customManagers"]:
+    for s in m["matchStrings"]:
+        hits = list(re.finditer(s.replace("(?<", "(?P<"), text))
+        print(len(hits), sorted(hits[0].groupdict().items()) if hits else "-")
+PY
+)"
+assert_contains "$out" "('currentValue', 'v0.17.0'), ('depName', 'charmbracelet/gum')" "D13: gum manager matches with depName/tag"
+assert_contains "$out" "currentDigest" "D13: gum manager captures the digest"
+assert_eq "$(printf '%s\n' "$out" | grep -c '^1 ')" "3" "D13: each of the three managers matches exactly once"
+# D15: 3-day cooldown on the rules that reach users; automerge unchanged (Joachim, 2026-12-10)
+for p in node zwave-js/zwave-js-ui; do
+    r="$(P="$p" yq -p json -o json -I0 '.packageRules[] | select(.matchPackageNames[0] == strenv(P))' "$RJ")"
+    assert_contains "$r" '"minimumReleaseAge":"3 days"' "D15: $p waits 3 days"
+    assert_contains "$r" '"automerge":true' "D15: $p still automerges"
+done
+assert_contains "$(yq -p json '.packageRules[] | select(.matchPackageNames[0] == "zwave-js/zwave-js-ui") | .matchUpdateTypes | join(",")' "$RJ")" "major,minor,patch" "D15: majors still included"
+# D16: docs
+for _p in "owner-only" "sudo chmod 700 /var/snap/zwave-js-ui/[0-9]*/" "set-credential BACKEND_PASSWORD" "unset-credential" "never in the URL"; do
+    assert_contains "$(cat "$R")" "$_p" "D16: README has: $_p"; done
+for _p in secure_data_dirs "umask 077" backup.env migrate_backup_password "before \`sanitize_config\`" source-commit pinGitHubActionDigests "sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'" "no \`\${{ }}\` inside \`run:\`" "minimumReleaseAge"; do
+    assert_contains "$(cat "$C")" "$_p" "D16: CLAUDE.md has: $_p"; done
+assert_contains "$(cat "$R")" "sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'" "D16: README has the host-shell tail"
+assert_not_contains "$(cat "$C")" $'\ntail -f $SNAP_DATA' "D16: unprivileged tail fallback gone"
 finish

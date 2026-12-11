@@ -8,7 +8,7 @@ gateway.
 Renewal, about once a year (snap-create-track.py --check warns 30 days ahead):
   1. Make a venv with the store client:
        python3 -m venv .venv-store && .venv-store/bin/pip install --require-hashes -r .github/scripts/requirements-store.txt
-  2. Run:  .venv-store/bin/python .github/scripts/store-gateway-login.py gateway.creds   (*.creds is gitignored)
+  2. Run:  .venv-store/bin/python .github/scripts/store-gateway-login.py [--unscoped] gateway.creds   (*.creds is gitignored)
   3. Tap the Candid link it prints, on any device, and sign in with Ubuntu One.
   4. Run the `gh secret set` command it then prints, then delete the local copy (`shred -u`).
 
@@ -17,11 +17,14 @@ which honours $BROWSER; point $BROWSER at a stand-in script to capture the URL i
 a tab. The helper never prints the credential: it writes it to <out-file> with mode 0600. The file
 is opened before the login, so an unwritable path fails before you tap the link.
 
-The login parameters below reproduce the login verified against the live gateway on 2026-10-25.
-Do not change them casually: a scoped or differently-permissioned token is unverified against the
-tracks endpoint.
+The credential is scoped to the zwave-js-ui snap (W-4 D11): a leaked copy can manage only this
+package. `--unscoped` mints the form verified against the live gateway on 2026-10-25 (same
+permissions, no package scope): the fallback if the gateway refuses the scoped one for track
+creation: if ensure-track fails with 401/403 after a rotation, re-mint with
+`store-gateway-login.py --unscoped <out-file>` and set the secret again.
 """
 
+import dataclasses
 import os
 import shlex
 import sys
@@ -33,21 +36,30 @@ STORAGE = "https://storage.snapcraftcontent.com"
 PERMISSIONS = [attenuations.PACKAGE_MANAGE, attenuations.PACKAGE_VIEW]
 DESCRIPTION = "zwave-js-ui CI: create version tracks"
 TTL_SECONDS = 365 * 24 * 3600
+# craft-store's CHARMHUB endpoints accept only charm/bundle package types and refuse "snap" locally,
+# before any request (W-4 decision 5). Widen a copy: same URLs, CHARMHUB itself untouched.
+ENDPOINTS = dataclasses.replace(
+    endpoints.CHARMHUB, valid_package_types=[*endpoints.CHARMHUB.valid_package_types, "snap"]
+)
+PACKAGES = [endpoints.Package(package_name="zwave-js-ui", package_type="snap")]
 SECRET = "SNAPCRAFT_GATEWAY_CREDENTIALS"
 REPO = "giaever-online-iot/zwave-js-ui"
 
 
-def login() -> str:
+def login(unscoped: bool = False) -> str:
     """Run the interactive Candid login; returns the base64 credential blob."""
     client = StoreClient(
         base_url=GATEWAY,
         storage_base_url=STORAGE,
-        endpoints=endpoints.CHARMHUB,
+        endpoints=ENDPOINTS,
         application_name="zwave-js-ui-ci",
         user_agent="zwave-js-ui-ci/1.0",
         ephemeral=True,  # nothing goes to the system keyring
     )
-    return client.login(permissions=PERMISSIONS, description=DESCRIPTION, ttl=TTL_SECONDS)
+    kwargs = {"permissions": PERMISSIONS, "description": DESCRIPTION, "ttl": TTL_SECONDS}
+    if not unscoped:
+        kwargs["packages"] = PACKAGES
+    return client.login(**kwargs)
 
 
 def open_credential(path: str):
@@ -62,10 +74,14 @@ def open_credential(path: str):
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print("usage: store-gateway-login.py <out-file>", file=sys.stderr)
+    args = argv[1:]
+    unscoped = args[:1] == ["--unscoped"]
+    if unscoped:
+        args = args[1:]
+    if len(args) != 1 or args[0].startswith("-"):
+        print("usage: store-gateway-login.py [--unscoped] <out-file>", file=sys.stderr)
         return 2
-    path = argv[1]
+    path = args[0]
     try:
         out = open_credential(path)  # before the login: a bad path must not cost a tap
     except OSError as exc:
@@ -73,10 +89,15 @@ def main(argv: list[str]) -> int:
         return 1
     with out:  # a failed login leaves this file empty, which is harmless
         print("Starting the Candid login; craft-store prints the URL to open (tap it on your phone and sign in with Ubuntu One).", flush=True)
-        out.write(login())
+        out.write(login(unscoped=unscoped))
     print(f"Credential written to {path} (0600; valid 365 days). Set the repo secret with:")
     print(f"  gh secret set {SECRET} --repo {REPO} < {shlex.quote(path)}")
     print(f"Then delete the local copy: shred -u {shlex.quote(path)}")
+    if not unscoped:
+        print(
+            "If ensure-track later fails with 401/403 (the gateway refused the snap scope), re-mint with: "
+            f"store-gateway-login.py --unscoped {shlex.quote(path)} and set the secret again"
+        )
     return 0
 
 

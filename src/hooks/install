@@ -6,6 +6,7 @@ source $SNAP/helper/functions
 set -e 
 
 test_default_config
+secure_data_dirs
 
 # The daemon is disabled by default after install; the user enables it explicitly
 # with «${SNAP_NAME}.enable» (see «${SNAP_NAME}.help»).

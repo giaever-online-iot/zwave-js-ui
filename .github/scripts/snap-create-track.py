@@ -164,27 +164,51 @@ def annotate(level: str, message: str) -> None:
     print(f"::{level}::{message}", file=sys.stderr)
 
 
-def whoami(token: str) -> tuple[str, str]:
-    """Ask the gateway whose credential this is: ("ok" | "warning" | "error", message)."""
+SCOPE_HINT = "re-mint it with store-gateway-login.py"
+
+
+def scope_status(payload: object) -> tuple[str, str]:
+    """Classify the credential's package scope from the whoami reply ("ok" | "notice" | "warning", message).
+
+    Whether Charmhub's whoami carries `packages` is unverified, so an absent field is only a notice.
+    """
+    if not isinstance(payload, dict) or "packages" not in payload:
+        return "notice", "the gateway did not report the credential's scope"
+    packages = payload["packages"]
+    if not packages:
+        return "notice", f"credential is not limited to zwave-js-ui; {SCOPE_HINT}"
+    if isinstance(packages, list) and all(
+        isinstance(p, dict) and p.get("name") == "zwave-js-ui" and p.get("type") == "snap" for p in packages
+    ):
+        return "ok", "credential scoped to zwave-js-ui"
+    return "warning", f"credential is scoped to packages other than zwave-js-ui; {SCOPE_HINT}"
+
+
+def whoami(token: str) -> list[tuple[str, str]]:
+    """Ask the gateway whose credential this is and what it may touch: a list of (level, message)."""
     try:
         with httpx.Client(timeout=TIMEOUT_S) as client:
             resp = client.get(f"{GATEWAY}/v1/tokens/whoami", auth=MacaroonAuth(token))
     except httpx.HTTPError as exc:
-        return "warning", f"gateway whoami failed ({type(exc).__name__}); {NOT_VERIFIED}"
+        return [("warning", f"gateway whoami failed ({type(exc).__name__}); {NOT_VERIFIED}")]
     status = resp.status_code
     if status == 200:
         try:
-            username = resp.json()["account"]["username"]
-        except (ValueError, KeyError, TypeError):
+            payload = resp.json()
+        except ValueError:
+            payload = None
+        try:
+            username = payload["account"]["username"]
+        except (KeyError, TypeError):
             username = "?"
         # Printed as a plain line, so it must be one non-empty line of text.
         if not isinstance(username, str) or not username or "\r" in username or "\n" in username:
             username = "?"
-        return "ok", f"gateway accepts the credential (account {username})"
+        return [("ok", f"gateway accepts the credential (account {username})"), scope_status(payload)]
     detail = f"HTTP {status}: {error_messages(resp)}"
     if status in (401, 403):
-        return "error", f"gateway rejected {ENV_VAR} ({detail}) — {RENEW}"
-    return "warning", f"gateway whoami failed ({detail}); {NOT_VERIFIED}"
+        return [("error", f"gateway rejected {ENV_VAR} ({detail}) — {RENEW}")]
+    return [("warning", f"gateway whoami failed ({detail}); {NOT_VERIFIED}")]
 
 
 def report(level: str, message: str) -> None:
@@ -207,7 +231,8 @@ def check(creds: str) -> int:
         annotate("error", str(exc))
         return 0
     report(*expiry_status(credential.expires, utcnow()))  # before the request, so a slow gateway can't hide it
-    report(*whoami(credential.token))
+    for level, message in whoami(credential.token):
+        report(level, message)
     return 0
 
 

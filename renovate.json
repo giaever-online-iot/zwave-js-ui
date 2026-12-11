@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
   ],
   "constraints": {
     "uv": ">=0.11.16"
@@ -18,7 +19,7 @@
         "/^snap/snapcraft\\.yaml$/"
       ],
       "matchStrings": [
-        "version: +?['\"]?(?<currentValue>v[^'\"\n]*)['\"]?"
+        "version: +?['\"]?(?<currentValue>v\\d+\\.\\d+\\.\\d+)['\"]?"
       ],
       "depNameTemplate": "zwave-js/zwave-js-ui",
       "datasourceTemplate": "github-releases"
@@ -29,7 +30,7 @@
         "/^snap/snapcraft\\.yaml$/"
       ],
       "matchStrings": [
-        "# renovate: depName=(?<depName>[^\\s]+)\\n\\s+source-tag: (?<currentValue>v[\\d.]+)"
+        "# renovate: depName=(?<depName>\\S+) tag=(?<currentValue>v[\\d.]+)\\n\\s+source-commit: (?<currentDigest>[0-9a-f]{40})"
       ],
       "datasourceTemplate": "github-releases"
     },
@@ -54,6 +55,8 @@
         "node"
       ],
       "allowedVersions": "<23",
+      "description": "Node 22.x bumps automerge on a green build once 3 days old (cooldown chosen by Joachim 2026-12-10, W-4 D15).",
+      "minimumReleaseAge": "3 days",
       "automerge": true,
       "commitMessageTopic": "Node.js",
       "labels": [
@@ -64,6 +67,7 @@
       ]
     },
     {
+      "description": "Upstream releases (majors too) automerge on a green build once 3 days old, so a bad or poisoned release has time to be pulled first (Joachim 2026-12-10, W-4 D15).",
       "matchPackageNames": [
         "zwave-js/zwave-js-ui"
       ],
@@ -72,6 +76,7 @@
         "minor",
         "patch"
       ],
+      "minimumReleaseAge": "3 days",
       "automerge": true,
       "commitMessageTopic": "zwave-js-ui",
       "labels": [
@@ -155,6 +160,21 @@
       "automerge": true,
       "labels": [
         "dependencies"
+      ]
+    },
+    {
+      "description": "GitHub Actions are pinned to commit SHAs (W-4 D12). Minor, patch and digest moves come as one weekly PR, merged by hand; majors stay separate PRs, also manual.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "GitHub Actions",
+      "schedule": [
+        "before 6am on monday"
       ]
     }
   ]

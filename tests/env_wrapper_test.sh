@@ -57,4 +57,7 @@ assert_not_contains "$(SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=fal
 assert_contains "$(SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=true run_wrapper)" "USE_SECURE_COOKIE=true" "E7: explicit true kept"
 assert_not_contains "$(SNAPCTL_server_ssl=false run_wrapper)" "USE_SECURE_COOKIE" "E8: no HTTPS -> no secure cookie"
 assert_not_contains "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=true run_wrapper)" "USE_SECURE_COOKIE" "E9: force-disabled HTTPS -> no secure cookie"
+# D3: the daemon and exec write owner-only files
+out="$( umask 022; bash "$ROOT/src/helper/env-wrapper" bash -c umask 2>/dev/null )"
+assert_eq "$out" "0077" "U1: exec'd command runs under umask 077"
 finish

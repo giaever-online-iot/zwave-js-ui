@@ -345,6 +345,17 @@ _rc=0; [[ "$o" != *"store browser"* ]] || _rc=1; assert_status "$_rc" 0 "R6: no 
 assert_contains "$(usage)" "3D (three days ago)" "R7: usage documents <time>"
 rm -rf "$t9c" "$t9d"
 
+# W-4 fix wave 4: the root path (sudo, the 03:00 timer) runs under umask 077, so what backup creates is private
+t9u="$(mktemp -d)"; t9ud="$(mktemp -d)"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "$SNAP_COMMON/dup.argv"\n' > "$t9u/dup.sh"; chmod +x "$t9u/dup.sh"
+( umask 022; export ARCHIVE_DIR="$t9u/duplicity-cache"; SNAP_COMMON="$t9u" SNAP_DATA="$t9ud" DUP_PY="$t9u/dup.sh" SNAPCTL_backup_target='sftp://nas/zui' SNAPCTL_backup_encrypt=false main restore ) >/dev/null 2>&1
+assert_status "$?" 0 "U1: restore under a 022 caller umask rc 0"
+ulast="$(awk '{print $NF}' "$t9u/dup.argv")"
+assert_eq "$(stat -c %a "$t9ud/restored" 2>&1)" "700" "U1: restored/ is created 700"
+assert_eq "$(stat -c %a "$ulast" 2>&1)" "700" "U1: the restored/<stamp> dir is created 700"
+assert_eq "$(stat -c %a "$t9u/duplicity-cache" 2>&1)" "700" "U1: a new duplicity-cache is created 700"
+rm -rf "$t9u" "$t9ud"
+
 # ---- Task 10: name the missing gpg-public-keys interface; honest agent error (D10, D15) ----
 t10c="$(mktemp -d)"
 # Opt-in stub variant (local to each subshell): is-connected follows SNAPCTL_CONNECTED
@@ -368,5 +379,98 @@ assert_contains "$(cat "$t10c/g3.out")" "could not start gpg-agent — on kernel
 # G4: usage names the interface needed by list-keys/pick-key
 assert_contains "$(usage)" "(needs: sudo snap connect zwave-js-ui:gpg-public-keys)" "G4: usage names gpg-public-keys"
 rm -rf "$t10c"
+
+# D5: backend credentials from $SNAP_COMMON/backup.env, parsed, never sourced
+BE="$SNAP_COMMON/backup.env"
+PW="\$(touch $SNAP_DATA/pwn) p=w #x \"q\" "
+printf '%s\n' '# comment' '' "BACKEND_PASSWORD=$PW" 'AWS_ACCESS_KEY_ID=AKIA' \
+  'NOT_ALLOWED=zzz' 'hunter2-bare-line' 'lower=SECRETLOWER' > "$BE"; chmod 600 "$BE"
+printf '%s' 'AWS_DEFAULT_REGION=eu-north-1' >> "$BE"     # last line without newline
+out="$( load_backup_credentials 2>&1; printf '\n[%s][%s][%s]' "$BACKEND_PASSWORD" "$AWS_ACCESS_KEY_ID" "$AWS_DEFAULT_REGION" )"
+assert_contains "$out" "[$PW][AKIA][eu-north-1]" "K1: values literal (=, #, quotes, \$(), trailing space), last line without newline"
+_rc=0; [ ! -e "$SNAP_DATA/pwn" ] || _rc=1; assert_status "$_rc" 0 "K1: value never executed"
+assert_contains "$out" "skipped unknown name NOT_ALLOWED" "K2: unknown name logged by name"
+assert_contains "$out" "skipped a line that is not NAME=value" "K3: bare line skipped"
+assert_contains "$out" "skipped a line with an invalid name" "K3: odd name skipped"
+assert_not_contains "$out" "hunter2" "K3: bare line content never printed"; assert_not_contains "$out" "SECRETLOWER" "K3: odd-name value never printed"
+assert_not_contains "$out" "zzz" "K2: unknown value never printed"
+out="$( unset NOT_ALLOWED; load_backup_credentials >/dev/null 2>&1; printf '[%s]' "${NOT_ALLOWED:-}" )"; assert_eq "$out" "[]" "K2: unknown name not exported"
+chmod 644 "$BE"; out="$(load_backup_credentials 2>&1)"; assert_status "$?" 0 "K4: loose mode -> still loads"
+assert_eq "$(stat -c %a "$BE")" "600" "K4: mode tightened to 600"; assert_contains "$out" "tightened its mode to 600" "K4: logged"
+FOREIGN='stat() { case "$*" in *%u*) echo 4242 ;; *) command stat "$@" ;; esac; }'
+out="$( eval "$FOREIGN"; load_backup_credentials 2>&1 )"; assert_status "$?" 1 "K5: foreign owner -> refuse"
+rm -f "$BE"; load_backup_credentials >/dev/null 2>&1; assert_status "$?" 0 "K6: no file -> rc 0"
+STUBPY="$SNAP_DATA/py"; DUPLOG="$SNAP_DATA/dup.log"
+printf '#!/usr/bin/env bash\nprintf "ARGV %%s\\n" "$*" >> "%s"; printf "ENV %%s\\n" "${BACKEND_PASSWORD:-}" >> "%s"\n' "$DUPLOG" "$DUPLOG" > "$STUBPY"; chmod +x "$STUBPY"
+mkdir -p "$SNAP_DATA/backups"; : > "$SNAP_DATA/backups/a.zip"
+printf 'BACKEND_PASSWORD=SENTINEL-PW\n' > "$BE"; chmod 600 "$BE"
+for sub in backup list; do
+    : > "$DUPLOG"; ( DUP_PY="$STUBPY" SNAPCTL_backup_target='sftp://u@h/x' SNAPCTL_backup_encrypt=false main $sub ) >/dev/null 2>&1
+    assert_contains "$(cat "$DUPLOG")" "ENV SENTINEL-PW" "K7: $sub exports BACKEND_PASSWORD"
+    assert_not_contains "$(grep '^ARGV' "$DUPLOG")" "SENTINEL-PW" "K7: $sub keeps it out of argv"
+done
+( eval "$FOREIGN"; SNAPCTL_backup_target='sftp://u@h/x' main status ) >/dev/null 2>&1; assert_status "$?" 0 "K7: status does not load (or refuse) credentials"
+( eval "$FOREIGN"; DUP_PY="$STUBPY" SNAPCTL_backup_target='sftp://u@h/x' SNAPCTL_backup_encrypt=false main backup ) >/dev/null 2>&1
+assert_status "$?" 1 "K8: foreign owner -> backup exits 1"; assert_contains "$(cat "$(last_run_file)")" "failed" "K8: backup.last records failed"
+rm -rf "$SNAP_DATA/backups" "$STUBPY" "$DUPLOG"
+printf 'BACKEND_PASSWORD=crlf-pw\r\nAWS_DEFAULT_REGION=eu-north-1\r\n' > "$BE"; chmod 600 "$BE"
+out="$( unset BACKEND_PASSWORD AWS_DEFAULT_REGION; load_backup_credentials >/dev/null 2>&1; printf '[%s][%s]' "$BACKEND_PASSWORD" "$AWS_DEFAULT_REGION" )"
+assert_eq "$out" "[crlf-pw][eu-north-1]" "K9: CRLF line ends are stripped"; rm -f "$BE"
+
+# D8 (branch review): an imap(s) target's BACKEND_PASSWORD is also given to duplicity as IMAP_PASSWORD
+printf 'BACKEND_PASSWORD=imap-sentinel\n' > "$BE"; chmod 600 "$BE"
+imap_probe() {   # $1 target -> yes/no/unset for IMAP_PASSWORD == BACKEND_PASSWORD, never the value
+    ( unset IMAP_PASSWORD; export SNAPCTL_backup_target="$1"; load_backup_credentials >/dev/null 2>&1
+      if [ -z "${IMAP_PASSWORD+x}" ]; then printf unset; elif [ "$IMAP_PASSWORD" = "$BACKEND_PASSWORD" ]; then printf yes; else printf no; fi )
+}
+assert_eq "$(imap_probe 'imaps://u@h/INBOX')" "yes" "I1: imaps target -> IMAP_PASSWORD = BACKEND_PASSWORD"
+assert_eq "$(imap_probe 'imap://u@h/INBOX')" "yes" "I1: imap target -> IMAP_PASSWORD = BACKEND_PASSWORD"
+assert_eq "$(imap_probe 'IMAP://u@h/INBOX')" "yes" "I2: upper-case scheme"
+assert_eq "$(imap_probe 'ImapS://u@h/INBOX')" "yes" "I2: mixed-case scheme"
+assert_eq "$(imap_probe 'sftp://u@h/x')" "unset" "I3: sftp target -> IMAP_PASSWORD stays unset"
+out="$( export IMAP_PASSWORD=preset SNAPCTL_backup_target='imaps://u@h/INBOX'; load_backup_credentials >/dev/null 2>&1; [ "$IMAP_PASSWORD" = preset ] && printf kept || printf overwritten )"
+assert_eq "$out" "kept" "I4: an IMAP_PASSWORD already set is kept"
+out="$( export IMAP_PASSWORD='' SNAPCTL_backup_target='imaps://u@h/INBOX'; load_backup_credentials >/dev/null 2>&1; [ "$IMAP_PASSWORD" = "$BACKEND_PASSWORD" ] && printf filled || printf empty )"
+assert_eq "$out" "filled" "I4: an empty IMAP_PASSWORD is filled"
+printf 'AWS_DEFAULT_REGION=eu-north-1\n' > "$BE"; chmod 600 "$BE"
+assert_eq "$(imap_probe 'imaps://u@h/INBOX')" "unset" "I5: no BACKEND_PASSWORD -> IMAP_PASSWORD stays unset"
+printf 'BACKEND_PASSWORD=SENTINEL-IMAP\n' > "$BE"; chmod 600 "$BE"
+STUBPY="$SNAP_DATA/py"; DUPLOG="$SNAP_DATA/dup.log"
+printf '#!/usr/bin/env bash\nprintf "ARGV %%s\\n" "$*" >> "%s"; printf "ENV %%s\\n" "${IMAP_PASSWORD:-}" >> "%s"\n' "$DUPLOG" "$DUPLOG" > "$STUBPY"; chmod +x "$STUBPY"
+mkdir -p "$SNAP_DATA/backups"; : > "$SNAP_DATA/backups/a.zip"; : > "$DUPLOG"
+out="$( unset IMAP_PASSWORD; DUP_PY="$STUBPY" SNAPCTL_backup_target='imaps://u@h/INBOX' SNAPCTL_backup_encrypt=false main backup 2>&1 )"
+assert_contains "$(cat "$DUPLOG")" "ENV SENTINEL-IMAP" "I6: duplicity sees IMAP_PASSWORD in its environment"
+assert_not_contains "$(grep '^ARGV' "$DUPLOG")" "SENTINEL-IMAP" "I6: kept out of argv"
+assert_not_contains "$out" "SENTINEL-IMAP" "I6: kept out of output"
+rm -rf "$SNAP_DATA/backups" "$STUBPY" "$DUPLOG" "$BE"
+
+# D6: set-credential / unset-credential write backup.env atomically; status lists names only
+rm -f "$BE"
+printf '%s\n' 'pw with = and #' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1; assert_status "$?" 0 "W1: set via stdin"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=pw with = and #" "W1: line written literally"; assert_eq "$(stat -c %a "$BE")" "600" "W1: 0600"
+printf 'AKIA\n' | ( main set-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1
+printf 'NEWSENTINEL\n' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1
+assert_eq "$(cat "$BE")" $'AWS_ACCESS_KEY_ID=AKIA\nBACKEND_PASSWORD=NEWSENTINEL' "W2: replace keeps other lines"
+out="$(printf 'x\n' | ( main set-credential FTP_PASSWORD ) 2>&1)"; assert_status "$?" 1 "W3: FTP_PASSWORD refused"; assert_contains "$out" "Use BACKEND_PASSWORD" "W3: hint"
+out="$(printf 'x\n' | ( main set-credential EVIL ) 2>&1)"; assert_status "$?" 1 "W3: unknown name refused"; assert_contains "$out" "Allowed: BACKEND_PASSWORD" "W3: lists names"
+assert_not_contains "$out" "EVIL" "W3: the refused name is not echoed (it may be a misplaced password)"
+before="$(cat "$BE")"
+printf '\n' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1; assert_status "$?" 1 "W4: empty value refused"
+( main set-credential BACKEND_PASSWORD ) </dev/null >/dev/null 2>&1; assert_status "$?" 1 "W4: closed stdin refused"
+printf '\n' | backup_env_set BACKEND_PASSWORD; assert_status "$?" 1 "W4: the writer itself refuses an empty value (post-refresh calls it directly)"
+assert_eq "$(cat "$BE")" "$before" "W4: file unchanged after refusals"
+( main unset-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1; assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=NEWSENTINEL" "W5: unset removes one line"
+( main unset-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1; assert_status "$?" 0 "W5: unset of an absent name -> rc 0"
+out="$(cmd_status 2>&1)"; assert_contains "$out" "BACKEND_PASSWORD" "W6: status lists the name"; assert_not_contains "$out" "NEWSENTINEL" "W6: never the value"
+( mv() { return 1; }; printf 'x\n' | backup_env_set AWS_ACCESS_KEY_ID ); assert_status "$?" 1 "W7: failed rename -> rc 1"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=NEWSENTINEL" "W7: file unchanged after a failed rename"
+assert_eq "$(find "$SNAP_COMMON" -maxdepth 1 -name '.backup.env.*' | wc -l)" "0" "W7: no temp files left behind"
+rm -f "$BE"; assert_contains "$(cmd_status 2>&1)" "(none)" "W6: no file -> (none)"
+
+# D9: status and the restore hint print the target redacted
+out="$(SNAPCTL_backup_target='sftp://u:SENTINEL@h/x' cmd_status 2>&1)"
+assert_contains "$out" "sftp://<redacted>@h/x" "R1: status target redacted"; assert_not_contains "$out" "SENTINEL" "R1: no password"
+out="$( ensure_agent() { return 1; }; SNAPCTL_backup_target='sftp://u:SENTINEL@h/x' SNAPCTL_backup_encrypt_key=F0F0 main restore --into "$SNAP_DATA/r1" 2>&1 )"
+assert_contains "$out" "duplicity restore sftp://<redacted>@h/x <dest-dir>" "R2: restore hint redacted"; assert_not_contains "$out" "SENTINEL" "R2: no password"
 
 finish

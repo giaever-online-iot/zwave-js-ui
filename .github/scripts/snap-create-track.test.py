@@ -393,6 +393,23 @@ class CreateTrackTest(unittest.TestCase):
 
 
 class CheckTest(unittest.TestCase):
+    def test_check_scope_lines(self):
+        cases = [
+            ({"account": {"username": "g"}, "packages": [{"type": "snap", "name": "zwave-js-ui"}]}, "credential scoped to zwave-js-ui"),
+            ({"account": {"username": "g"}, "packages": None}, "::notice::credential is not limited to zwave-js-ui"),
+            ({"account": {"username": "g"}, "packages": []}, "::notice::credential is not limited to zwave-js-ui"),
+            ({"account": {"username": "g"}, "packages": [{"type": "snap", "name": "other"}]}, "::warning::credential is scoped to packages other than zwave-js-ui"),
+            ({"account": {"username": "g"}, "packages": [{"type": "snap", "name": "zwave-js-ui"}, {"type": "charm", "name": "x"}]}, "::warning::credential is scoped to packages other than zwave-js-ui"),
+            ({"account": {"username": "g"}}, "::notice::the gateway did not report the credential's scope"),
+        ]
+        for body, line in cases:
+            rc, out, _ = run(argv=check_argv, whoami_resp=httpx.Response(200, json=body))
+            self.assertEqual(rc, 0, out)
+            self.assertIn(line, out)
+            self.assertNotIn("::error::", out)
+        rc, out, _ = run(argv=check_argv, whoami_resp=httpx.Response(200, json=cases[0][0]))
+        self.assertNotIn("::", out)  # a scoped credential is all plain lines
+
     def test_check_ok_prints_plain_lines(self):
         rc, out, requests = run(argv=check_argv)
         self.assertEqual(rc, 0, out)
@@ -437,7 +454,9 @@ class CheckTest(unittest.TestCase):
             rc, out, _ = run(argv=check_argv, whoami_resp=body)
             self.assertEqual(rc, 0, out)
             self.assertIn("gateway accepts the credential (account ?)", out)
-            self.assertNotIn("::", out)
+            # No scope in these bodies: a notice (W-4 D11), never a warning or an error.
+            self.assertNotIn("::warning::", out)
+            self.assertNotIn("::error::", out)
 
     def test_check_whoami_odd_username_is_question_mark(self):
         for username in (None, 42, "", ["a"], "line one\nline two", "cr\rhere"):

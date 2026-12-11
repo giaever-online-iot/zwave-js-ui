@@ -92,6 +92,16 @@ case "$cmd" in
     if _at_least "$v" "${3:-}"; then out="$out latest/edge"; fi
     echo "${out# }"
     ;;
+  is-release-version)
+    # yes iff <v> is exactly vMAJOR.MINOR.PATCH (no newline, no suffix): gates PR-derived text before it reaches a script.
+    v="${1:-}"
+    if [[ "$v" != *$'\n'* && "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo yes; else echo no; fi
+    ;;
+  is-arch-list)
+    # yes iff <csv> is non-empty and every comma-separated item is [a-z0-9]+.
+    v="${1:-}"
+    if [[ "$v" != *$'\n'* && "$v" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]]; then echo yes; else echo no; fi
+    ;;
   *)
     echo "snap-release.sh: unknown subcommand: ${cmd:-<none>}" >&2
     exit 2

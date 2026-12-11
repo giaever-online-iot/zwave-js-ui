@@ -4,6 +4,8 @@ set -e
 source $SNAP/helper/functions
 source $SNAP/helper/catalog
 
+secure_data_dirs   # before validation: a rejected snap set still tightens the modes (W-4 D2)
+
 # Seed before validating: seeding makes an unset key (snap unset, navigator reset) fall
 # back to its default instead of staying empty.
 test_default_config

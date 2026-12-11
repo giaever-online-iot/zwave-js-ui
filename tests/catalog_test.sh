@@ -83,4 +83,15 @@ assert_eq "$(SNAPCTL_server_ssl=false SNAPCTL_session_cookie_secure=false valida
 assert_eq "$(SNAPCTL_server_ssl=false validate_cross_config; echo $?)" 0 "X1: cookie unset ok"
 assert_eq "$(catalog_field timezone 3)" "(host time)" "D5 row"
 assert_eq "$(catalog_field session.cookie-secure 3)" "(follows server.ssl)" "D6 row"
+# D7: a password in backup.target is refused, and never echoed
+for v in 'sftp://u:SENTINEL@h/x' 'b2://id:SENTINEL@bucket' 'sftp://u:SENT%40INEL@h/x' 'sftp://u:SENTINEL@x@h/x'; do
+    out="$(validate_config backup.target "$v" 2>&1)"; assert_status "$?" 1 "T1: $v rejected"
+    assert_contains "$out" "must not contain a password" "T1: $v message"; assert_not_contains "$out" "SENT" "T1: $v not echoed"
+done
+for v in 'sftp://u@h:22/x' 'sftp://u@[::1]/x' 'file:///x' 's3://b/p' 'gdrive://svc@proj.iam.gserviceaccount.com/f?myDriveFolderID=root'; do
+    validate_config backup.target "$v" 2>/dev/null; assert_status "$?" 0 "T2: $v accepted"
+done
+out="$(validate_config backup.target 'sftp:/u:SENTINEL@h/x' 2>&1)"; assert_status "$?" 1 "T3: malformed URL with a password rejected"
+assert_not_contains "$out" "SENTINEL" "T3: malformed URL's userinfo not echoed"
+assert_eq "$(catalog_field backup.target 4)" "Duplicity target URL, no password (see backup set-credential)" "T4: description"
 finish

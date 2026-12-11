@@ -109,4 +109,83 @@ assert_eq "$(cat "$SNAPCTL_STATE/backup.gdrive-credentials" 2>/dev/null)" "/x.js
 reset_state server.port=8091; run_hook configure; run_hook post-refresh
 assert_not_contains "$(cat "$SNAPCTL_LOG")" "set timezone" "P7: timezone never seeded"
 assert_not_contains "$(cat "$SNAPCTL_LOG")" "set session.cookie-secure" "P7: cookie-secure never seeded"
+# D2: snap confinement denies chmod on SNAP_DATA and SNAP_COMMON themselves (cabin Pi, rev 1129: «operation="chmod"
+# profile="snap.zwave-js-ui.hook.post-refresh" ... denied_mask="w"»), so the hooks make their DIRECT children owner-only:
+# never the two dirs, never recursive, never through a symlink, never failing the hook.
+D2_DATA="$SNAP_DATA" D2_COMMON="$SNAP_COMMON"; export SNAP_DATA="$T/d2/data" SNAP_COMMON="$T/d2/common"   # own dirs: exact counts
+OUT="$T/d2/outside"; CHMOD_LOG="$T/d2/chmod.log"; export CHMOD_LOG
+loosen() {   # fresh dirs: a 644 file, a 755 dir (with a 755 dir and a 644 file below), a 600 file, a link out. /usr/bin/chmod: M5 fakes chmod
+    local d
+    rm -rf "$T/d2"; mkdir -p "$OUT"; : > "$OUT/target"; /usr/bin/chmod 644 "$OUT/target"
+    for d in "$SNAP_DATA" "$SNAP_COMMON"; do
+        mkdir -p "$d/sub/deep"; : > "$d/loose.json"; : > "$d/private"; : > "$d/sub/deep/f"; ln -s "$OUT/target" "$d/link"
+        /usr/bin/chmod 644 "$d/loose.json" "$d/sub/deep/f"; /usr/bin/chmod 600 "$d/private"; /usr/bin/chmod 755 "$d" "$d/sub" "$d/sub/deep"
+    done
+}
+modes() { stat -c '%a' "$1" "$1/loose.json" "$1/sub" "$1/private" "$1/sub/deep" "$1/sub/deep/f" | paste -sd' '; }
+#                 dir loose sub private deep deep/f
+D2_AFTER="755 600 700 600 755 644"   # the dir itself untouched; deep entries untouched (unreachable once sub is 700)
+for h in install post-refresh configure; do
+    reset_state "${VALID[@]}"; loosen; run_hook "$h"; assert_status "$?" 0 "M1: $h rc 0"
+    assert_eq "$(modes "$SNAP_DATA")" "$D2_AFTER" "M1: $h -> SNAP_DATA's direct children owner-only, nothing else"
+    assert_eq "$(modes "$SNAP_COMMON")" "$D2_AFTER" "M1: $h -> SNAP_COMMON's direct children owner-only, nothing else"
+    assert_contains "$(cat "$LOGGER_LOG")" "$SNAP_DATA: 2 item(s) made owner-only" "M1: $h logs SNAP_DATA's count"
+    assert_contains "$(cat "$LOGGER_LOG")" "$SNAP_COMMON: 2 item(s) made owner-only" "M1: $h logs SNAP_COMMON's count"
+    assert_eq "$(stat -c %a "$OUT/target")" "644" "M4: $h -> a symlink's target outside keeps its mode"
+    assert_eq "$(readlink "$SNAP_DATA/link")" "$OUT/target" "M4: $h -> the symlink itself is left as it is"
+done
+reset_state "${VALID[@]}" server.port=abc; loosen; run_hook configure; assert_status "$?" 1 "M2: rejected snap set still fails"
+assert_eq "$(modes "$SNAP_DATA") / $(modes "$SNAP_COMMON")" "$D2_AFTER / $D2_AFTER" "M2: a rejected snap set still tightens the children"
+reset_state "${VALID[@]}"; run_hook configure   # everything already private after M2
+assert_not_contains "$(cat "$LOGGER_LOG")" "owner-only" "M3: nothing to change -> no log line"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >> "$CHMOD_LOG"\nexec /usr/bin/chmod "$@"\n' > "$T/bin/chmod"; /usr/bin/chmod +x "$T/bin/chmod"
+for h in install post-refresh configure; do reset_state "${VALID[@]}"; loosen; : > "$CHMOD_LOG"; run_hook "$h"
+    assert_contains "$(cat "$CHMOD_LOG")" "$SNAP_DATA/loose.json" "M7: $h -> the chmod fixture saw the hook's chmod"
+    assert_eq "$(grep -cxE "($SNAP_DATA|$SNAP_COMMON)/?" "$CHMOD_LOG")" "0" "M7: $h -> no chmod is attempted on the two dirs themselves"
+done
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/chmod"; /usr/bin/chmod +x "$T/bin/chmod"
+reset_state "${VALID[@]}"; loosen; run_hook post-refresh; assert_status "$?" 0 "M5: chmod fails -> post-refresh rc 0"
+assert_contains "$(cat "$LOGGER_LOG")" "could not make the files in $SNAP_DATA owner-only — other local accounts may read settings.json" "M5: failure logged"
+reset_state "${VALID[@]}"; loosen; run_hook install; assert_status "$?" 0 "M5: chmod fails -> install rc 0 (set -e hook)"
+reset_state "${VALID[@]}"; loosen; run_hook configure; assert_status "$?" 0 "M5: chmod fails -> configure rc 0"
+rm -f "$T/bin/chmod"
+( source "$ROOT/src/helper/functions"; SNAP_DATA="$T/missing" SNAP_COMMON="" secure_data_dirs ); assert_status "$?" 0 "M6: missing/unset dir -> rc 0"
+export SNAP_DATA="$D2_DATA" SNAP_COMMON="$D2_COMMON"
+# D8: post-refresh moves a URL password into backup.env before sanitize_config
+FS="$T/snap"; mkdir -p "$FS/usr/bin"; ln -sfn "$ROOT/src/helper" "$FS/helper"; ln -sf "$(command -v python3)" "$FS/usr/bin/python3"
+BE="$SNAP_COMMON/backup.env"
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:p%40SENT:x@h/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B1: rc 0"
+assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@h/x" "B1: target without the password, kept (not sanitized away)"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@SENT:x" "B1: decoded password (with :) stored"; assert_eq "$(stat -c %a "$BE")" "600" "B1: 0600"
+assert_not_contains "$(cat "$LOGGER_LOG" "$SNAPCTL_LOG" "$T/stdout" "$T/stderr")" "SENT" "B1: never in syslog, snapctl argv or output"
+assert_contains "$(cat "$LOGGER_LOG")" "moved its password into" "B1: logged"
+: > "$SNAPCTL_LOG"; : > "$LOGGER_LOG"; SNAP="$FS" run_hook post-refresh
+assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B2: second run is a no-op (no moved/could-not line)"; assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@SENT:x" "B2: file unchanged"
+printf 'BACKEND_PASSWORD=old\nAWS_DEFAULT_REGION=eu\n' > "$BE"; chmod 600 "$BE"
+reset_state "${VALID[@]}" 'backup.target=sftp://u:new@h/x'; SNAP="$FS" run_hook post-refresh
+assert_eq "$(cat "$BE")" $'AWS_DEFAULT_REGION=eu\nBACKEND_PASSWORD=new' "B3: existing BACKEND_PASSWORD replaced, other lines kept"
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:SENT%0Aline@h/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B4: newline password -> rc 0"
+_rc=0; [ ! -e "$BE" ] || _rc=1; assert_status "$_rc" 0 "B4: no backup.env written"
+assert_contains "$(cat "$LOGGER_LOG")" "could not move its password" "B4: logged"; assert_contains "$(cat "$LOGGER_LOG")" "backup.target: removed invalid value" "B4: sanitize_config then removes the target"
+assert_not_contains "$(cat "$LOGGER_LOG" "$SNAPCTL_LOG")" "SENT" "B4: never logged"
+rm -f "$BE"; printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/mktemp"; chmod +x "$T/bin/mktemp"   # the writer's temp file cannot be made
+reset_state "${VALID[@]}" 'backup.target=sftp://u:SENT@h/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B5: write failure -> rc 0"
+rm -f "$T/bin/mktemp"; assert_contains "$(cat "$LOGGER_LOG")" "could not move its password" "B5: logged"
+assert_eq "$(grep -c '^set backup.target' "$SNAPCTL_LOG")" "0" "B5: target not rewritten when the password was not stored"
+reset_state "${VALID[@]}" 'backup.target=sftp://u@h/x'; SNAP="$FS" run_hook post-refresh; assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@h/x" "B6: no password -> untouched"
+assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B6: and nothing logged"
+# D8 end to end (branch review): post-refresh then configure, as one refresh runs them.
+# D8E2/D8E3 need the snapctl fixture to leave an emptied group as {} (like snapd) and unknown_config_keys
+# to ignore an empty map: both come with the W-14 fix (#276); red until that is on this branch.
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:p%40x@127.0.0.1/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "D8E1: post-refresh rc 0"
+assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@127.0.0.1/x" "D8E1: target without the password"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@x" "D8E1: decoded password stored"
+SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E1: the configure that follows exits 0"
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:x%0Ay@127.0.0.1/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "D8E2: post-refresh rc 0"
+_rc=0; [ ! -e "$SNAPCTL_STATE/backup.target" ] || _rc=1; assert_status "$_rc" 0 "D8E2: unmovable target sanitized away"
+assert_eq "$(snapctl get -d backup)" '{"backup":{}}' "D8E2: snapd keeps the emptied group"
+SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E2: the configure that follows exits 0"
+reset_state "${VALID[@]}" 'backup.target=sftp://u@127.0.0.1/x'; snapctl unset backup.target
+assert_eq "$(snapctl get -d backup)" '{"backup":{}}' "D8E3: unset leaves the emptied group"
+SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E3: configure after snap unset backup.target exits 0"
 finish

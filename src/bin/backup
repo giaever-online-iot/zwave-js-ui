@@ -13,7 +13,7 @@ DUP_PY="$SNAP/usr/bin/python3"
 
 usage() {
     cat <<EOF
-Usage: ${SNAP_NAME}.backup [restore [<time>] [--into <dir>] | list | status | list-keys | pick-key [<fpr>] | import-key | create-key | export-key]
+Usage: ${SNAP_NAME}.backup [restore [<time>] [--into <dir>] | list | status | list-keys | pick-key [<fpr>] | import-key | create-key | export-key | set-credential <NAME> | unset-credential <NAME>]
 
   (no arg)    ship ZUI's backups now (incremental; full if older than threshold)
   restore [<time>] [--into <dir>]   fetch+decrypt a backup into a fresh folder (default: \$SNAP_DATA/restored/<stamp>)
@@ -27,6 +27,9 @@ Usage: ${SNAP_NAME}.backup [restore [<time>] [--into <dir>] | list | status | li
   import-key  import a GPG public key (armored, on stdin) into the snap keyring + set encrypt-key (sudo)
   create-key  generate a backup keypair in the snap keyring + set encrypt-key (sudo)
   export-key  export the snap keyring's private key to move it to your host/offline (sudo)
+  set-credential <NAME>    store a backend credential (prompted, or one line on stdin) in a root-only file (sudo);
+                           BACKEND_PASSWORD is also given to duplicity as IMAP_PASSWORD for imap/imaps targets
+  unset-credential <NAME>  remove it (sudo)
   -h|--help   this help
 
 Typical setup with an existing key (interactive picker):
@@ -45,6 +48,8 @@ parse_sub() {                  # $1 subcommand token -> backup|restore|list|stat
         list-keys)  echo list-keys ;;
         create-key) echo create-key ;;
         export-key) echo export-key ;;
+        set-credential)   echo set-credential ;;
+        unset-credential) echo unset-credential ;;
         *)         return 2 ;;
     esac
 }
@@ -137,7 +142,8 @@ cmd_status() {                 # render current backup config as a table
         *)       timer="disabled" ;;
     esac
     ui_kv \
-        "target"                     "${target:-(unset)}" \
+        "target"                     "$(if [ -n "$target" ]; then redact_url "$target"; else printf '(unset)'; fi)" \
+        "credentials"                "$(n="$(backup_env_names)"; printf '%s' "${n:-(none)}")" \
         "dir"                        "$(backup_dir)" \
         "last run"                   "$(last_run_row)" \
         "encrypt-key"                "${key:-(unset)}" \
@@ -501,6 +507,36 @@ setup_gdrive_env() {
     export GOOGLE_SERVICE_JSON_FILE="$gcred"
 }
 
+# W-4 D5: export the backend credentials in backup.env for duplicity. Parsed line by line,
+# never sourced or eval'd. Never prints a value: a malformed line may be the secret itself.
+load_backup_credentials() {
+    local f line name mode
+    f="$(backup_env_file)"
+    [ -e "$f" ] || return 0
+    if [ "$(stat -c %u "$f" 2>/dev/null)" != "$(id -u)" ]; then
+        ui_err "$f is not owned by $(id -un) — refusing to use it (fix: sudo chown root:root $f)."
+        return 1
+    fi
+    mode="$(stat -c %a "$f" 2>/dev/null)"
+    if [[ "$mode" =~ ^[0-7]+$ ]] && (( 8#$mode & 8#077 )); then
+        chmod 600 "$f" && ui_warn "backup.env: tightened its mode to 600"
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"     # a hand-edited CRLF file: one trailing CR is not part of the value
+        case "$line" in ''|'#'*) continue ;; esac
+        case "$line" in *=*) ;; *) ui_warn "backup.env: skipped a line that is not NAME=value"; continue ;; esac
+        name="${line%%=*}"
+        if ! [[ "$name" =~ ^[A-Z][A-Z0-9_]*$ ]]; then ui_warn "backup.env: skipped a line with an invalid name"; continue; fi
+        if ! backup_cred_allowed "$name"; then ui_warn "backup.env: skipped unknown name $name"; continue; fi
+        export "$name=${line#*=}"
+    done < "$f"
+    # duplicity's imap backend reads only the URL password or IMAP_PASSWORD (D8 moves it out of the URL)
+    if [ -n "${BACKEND_PASSWORD:-}" ] && [ -z "${IMAP_PASSWORD:-}" ]; then
+        case "$(cfg target)" in [iI][mM][aA][pP]://*|[iI][mM][aA][pP][sS]://*) export IMAP_PASSWORD="$BACKEND_PASSWORD" ;; esac
+    fi
+    return 0
+}
+
 build_backup_cmd() {           # $1 source dir -> duplicity backup command string
     # --allow-source-mismatch: the source is $SNAP_DATA/backups, whose path embeds the
     # snap revision (e.g. .../x4/backups). snapd copies it forward on refresh, so the
@@ -536,6 +572,27 @@ has_backups() {                # status 0 if backup_dir exists and is non-empty
     [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ]
 }
 
+# W-4 D6: the value is prompted (or one line of stdin), never an argument. The name is not
+# echoed back on a refusal: a mistyped command may carry the password in its place.
+cmd_set_credential() {
+    local name="${1:-}" value
+    if [ "$name" = FTP_PASSWORD ]; then ui_err "Use BACKEND_PASSWORD: duplicity reads it first and deprecates FTP_PASSWORD."; return 1; fi
+    backup_cred_allowed "$name" || { ui_err "Unknown credential name. Allowed: $BACKUP_CRED_NAMES"; return 1; }
+    if ! value="$(ui_input --password "Value for $name")" || [ -z "$value" ]; then
+        ui_err "No value read — type it at the prompt or pipe it: printf '%s\n' \"\$pw\" | sudo ${SNAP_NAME}.backup set-credential $name"
+        return 1
+    fi
+    printf '%s\n' "$value" | backup_env_set "$name" || { ui_err "Could not store $name in $(backup_env_file) (a value is one line)."; return 1; }
+    ui_ok "$name stored in \$SNAP_COMMON/backup.env (root only)."
+}
+
+cmd_unset_credential() {
+    local name="${1:-}"
+    backup_cred_allowed "$name" || { ui_err "Unknown credential name. Allowed: $BACKUP_CRED_NAMES"; return 1; }
+    backup_env_unset "$name" || { ui_err "Could not rewrite $(backup_env_file)."; return 1; }
+    ui_ok "$name removed."
+}
+
 main() {
     case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 
@@ -549,6 +606,7 @@ main() {
     esac
 
     require_root
+    umask 077   # W-4: root runs (sudo, the 03:00 timer) create restored/<stamp>, duplicity-cache etc. owner-only
     mkdir -p "$ARCHIVE_DIR"
     export GNUPGHOME="${SNAP_COMMON:-/tmp}/.gnupg"   # snap-local keyring (confirmed by the GPG spike)
     # duplicity is pip-installed (--no-deps) into $SNAP/usr/lib/python3/dist-packages,
@@ -563,7 +621,10 @@ main() {
 
     # gdrive credentials (no-op unless configured); status must stay inspectable,
     # so only the duplicity-running subcommands enforce this.
-    case "$sub" in backup|restore|list) setup_gdrive_env || exit 1 ;; esac
+    case "$sub" in backup|restore|list)
+        setup_gdrive_env || exit 1
+        load_backup_credentials || { [ "$sub" = backup ] && record_last_run failed 1; exit 1; } ;;
+    esac
 
     local target; target="$(cfg target)"
     case "$sub" in
@@ -618,7 +679,7 @@ main() {
                 # Decryption needs the staged gpg-agent (see build_restore_cmd).
                 if ! ensure_agent; then
                     ui_err "Cannot decrypt on this device. Restore on another machine instead:"
-                    ui_print "  duplicity restore $(cfg target) <dest-dir>   # with your private key in that machine's keyring" >&2
+                    ui_print "  duplicity restore $(redact_url "$(cfg target)") <dest-dir>   # with your private key in that machine's keyring" >&2
                     exit 1
                 fi
                 ui_print "Restoring into ${dest}; you may be prompted for your GPG key passphrase." >&2
@@ -652,6 +713,8 @@ main() {
         import-key) cmd_import_key ;;
         create-key) cmd_create_key "${2:-}" "${3:-}" "${4:-}" ;;
         export-key) cmd_export_key ;;
+        set-credential)   cmd_set_credential "${2:-}" ;;
+        unset-credential) cmd_unset_credential "${2:-}" ;;
     esac
 }
 

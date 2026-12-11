@@ -16,7 +16,7 @@ session.secret	secret	(unset)	Session secret; unset = the app keeps its own (rec
 session.cookie-secure	bool	(follows server.ssl)	Secure session cookie; unset = follows server.ssl	common	daemon
 mqtt.name	string	(unset)	Client name when connecting to the MQTT broker	common	daemon
 timezone	string	(host time)	Timezone for the app (TZ), e.g. America/New_York; unset = the host's zone	common	daemon
-backup.target	string	(unset)	Duplicity target URL for off-box backups	common	backup
+backup.target	string	(unset)	Duplicity target URL, no password (see backup set-credential)	common	backup
 backup.dir	string	$SNAP_DATA/backups	Directory shipped by the backup command	common	daemon
 backup.encrypt	bool	(unset)	Set false to opt out of backup encryption	common	backup
 backup.encrypt-key	string	(unset)	GPG fingerprint backups are encrypted to	common	backup
@@ -42,6 +42,9 @@ catalog_field() {   # <key> <n> -> field n (1 key 2 type 3 default 4 description
 }
 catalog_keys_for() { settings_catalog | awk -F'\t' -v a="$1" '$6==a { print $1 }'; }   # keys with that applies
 
+# A password in a URL's authority (scheme://user:PASSWORD@host…). W-4 D7/D8.
+BACKUP_TARGET_PW_RE='^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@'
+
 validate_config() {   # <key> <value> -> rc 0 valid; rc 1 + "!! key must be <rule>, got v" on stderr
 	local key="$1" val="$2" type
 	[ -n "$val" ] || return 0
@@ -60,7 +63,15 @@ validate_config() {   # <key> <value> -> rc 0 valid; rc 1 + "!! key must be <rul
 			{ [ "${#val}" -le 5 ] && [ "$val" -ge 1 ] && [ "$val" -le 65535 ]; } || { echo "!! $key must be a port number 1-65535, got $val" >&2; return 1; }
 			;;
 		backup.target)
-			[[ "$val" =~ ^[A-Za-z][A-Za-z0-9+.-]*://.+ ]] || { echo "!! $key must be a duplicity URL like sftp://user@nas/zui, s3://bucket/path or file:///mnt/usb/zui, got $val" >&2; return 1; }
+			# W-4 D7: a password in the authority is refused, and the value is never echoed
+			# (snap set errors stay in snapd's change log).
+			if [[ "$val" =~ $BACKUP_TARGET_PW_RE ]]; then
+				echo "!! $key must not contain a password — set the URL without it and store the password with: sudo ${SNAP_NAME:-zwave-js-ui}.backup set-credential BACKEND_PASSWORD" >&2
+				return 1
+			fi
+			local shown="$val"
+			case "$val" in *@*) shown="<redacted>@${val##*@}" ;; esac
+			[[ "$val" =~ ^[A-Za-z][A-Za-z0-9+.-]*://.+ ]] || { echo "!! $key must be a duplicity URL like sftp://user@nas/zui, s3://bucket/path or file:///mnt/usb/zui, got $shown" >&2; return 1; }
 			;;
 		backup.dir)
 			case "$val" in /*) ;; *) echo "!! $key must be an absolute path, got $val" >&2; return 1 ;; esac
@@ -99,6 +110,39 @@ sanitize_config() {   # unset every stored value validate_config rejects (needs 
 	for key in $(unknown_config_keys); do
 		snapctl unset "$key" && lprint "$key: removed unknown setting"
 	done
+	return 0
+}
+
+# W-4 D8: split a URL read on stdin into "<URL without the password>\n<decoded password>".
+# rc 3: no password; rc 4: a password backup.env cannot hold (empty, CR or LF). urllib.parse
+# is what duplicity parses the URL with.
+BACKUP_PW_SPLIT_PY='import sys, urllib.parse as u
+p = u.urlsplit(sys.stdin.readline().rstrip("\n"))
+if p.password is None: sys.exit(3)
+pw = u.unquote(p.password)
+if not pw or "\n" in pw or "\r" in pw: sys.exit(4)
+userinfo, _, host = p.netloc.rpartition("@")
+user = userinfo.partition(":")[0]
+print(u.urlunsplit((p.scheme, (user + "@" if user else "") + host, p.path, p.query, p.fragment)))
+print(pw)'
+
+migrate_backup_password() {   # post-refresh, BEFORE sanitize_config (D7 would make it delete the target)
+	# Moves a backup.target password into backup.env as BACKEND_PASSWORD. Never fails the hook;
+	# the password is never in argv or a log: the URL reaches python on stdin, the password
+	# comes back on stdout and reaches backup_env_set on stdin (printf is a builtin). Python's
+	# stderr goes to /dev/null: a traceback could quote the input line.
+	local target out rc
+	target="$(snapctl get backup.target 2>/dev/null)"
+	[[ "$target" =~ $BACKUP_TARGET_PW_RE ]] || return 0
+	out="$(printf '%s\n' "$target" | "$SNAP/usr/bin/python3" -I -c "$BACKUP_PW_SPLIT_PY" 2>/dev/null)"
+	rc=$?
+	if [ "$rc" -eq 0 ] && [ "$out" != "${out#*$'\n'}" ] \
+		&& printf '%s\n' "${out#*$'\n'}" | backup_env_set BACKEND_PASSWORD \
+		&& snapctl set "backup.target=${out%%$'\n'*}"; then
+		lprint "backup.target: moved its password into \$SNAP_COMMON/backup.env (BACKEND_PASSWORD)"
+	else
+		lprint "backup.target: could not move its password into backup.env; the target is left as it is"
+	fi
 	return 0
 }
 
