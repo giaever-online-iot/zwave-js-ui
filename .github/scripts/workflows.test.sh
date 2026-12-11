@@ -54,7 +54,7 @@ check "lp-collect: no secrets." "0" "$({ grep -c 'secrets\.' "$LC" 2>/dev/null |
 check "lp-collect: permissions exactly D9" '{"actions":"write","contents":"read","pull-requests":"read"}' \
   "$(yq -o=json -I=0 '.permissions | to_entries | sort_by(.key) | from_entries' "$LC")"
 check "lp-collect: no job-level permissions" "0" "$(yq '[.jobs[] | select(has("permissions"))] | length' "$LC")"
-check "lp-collect: cron every 15 min" "*/15 * * * *" "$(yq '.on.schedule[0].cron' "$LC")"
+check "lp-collect: cron every 15 min, off the busy :00/:15/:30/:45 (W-12 decision 3)" "7,22,37,52 * * * *" "$(yq '.on.schedule[0].cron' "$LC")"
 check "lp-collect: triggers = schedule + workflow_dispatch" "schedule,workflow_dispatch" "$(yq '.on | keys | sort | join(",")' "$LC")"
 check "lp-collect: concurrency lp-collect, no cancel" "lp-collect false" "$(yq '.concurrency.group + " " + (.concurrency."cancel-in-progress" | tostring)' "$LC")"
 check "lp-collect: checkout never takes a ref, keeps no token" "0 false" \

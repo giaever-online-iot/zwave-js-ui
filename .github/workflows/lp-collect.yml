@@ -7,7 +7,7 @@ name: Launchpad collector
 # It holds only GITHUB_TOKEN and never checks out PR code (schedule = main).
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '7,22,37,52 * * * *'   # every 15 min, off the busy :00/:15/:30/:45 GitHub may drop (W-12 decision 3)
   workflow_dispatch:
 
 permissions:
