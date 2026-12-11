@@ -177,8 +177,11 @@ not open them. Symlinks are skipped because `chmod` follows them and could chang
 outside the snap's directories. `post-refresh` runs before snapd starts the services, so
 the daemon never runs a new revision with readable children; `install` covers fresh
 installs before the first start; `configure` runs on every `snap set` and after every
-install and refresh, so it heals a mode changed by hand. With D3's umask, new files are
-private anyway, so this is a one-time tightening plus healing. Every process that reads
+install and refresh, so it heals a mode changed by hand. New files are private anyway for
+what runs under `umask 077`: the daemon and `exec` (D3) and the root `backup` command
+(sudo and the 03:00 timer; it sets the umask right after `require_root`, so
+`restored/<stamp>` and `duplicity-cache` are created 0700), so this is a one-time
+tightening plus healing. Every process that reads
 these trees runs as root: the daemon, every hook, the `backup` timer and the root `backup`
 subcommands, `logs`, `ui`. The non-root commands (`help`, `backup list-keys`/`pick-key`)
 read nothing there (checked on #260: no `SNAP_DATA`/`SNAP_COMMON` use in `src/bin/help`,
@@ -447,8 +450,8 @@ on `renovate.json` before committing D12/D13/D15.
   reports that the track exists, and the next PR's `ensure-track` shows the same scope line.
 - **S6 — Him (yours: refreshes the live Z-Wave controller on his device):** on the device,
   `sudo snap refresh zwave-js-ui --channel=v<MM>/edge/pr-<N>`, then:
-  `sudo stat -c '%a %n' /var/snap/zwave-js-ui/current/* /var/snap/zwave-js-ui/common/*` →
-  every entry `700` or `600` (symlinks excepted); as his normal user
+  `sudo find /var/snap/zwave-js-ui/current/ /var/snap/zwave-js-ui/common/ -mindepth 1
+  -maxdepth 1 ! -type l -perm /077` → empty output (dotfiles included); as his normal user
   `cat /var/snap/zwave-js-ui/current/settings.json` → «Permission denied»; `sudo chmod 700 /var/snap/zwave-js-ui/[0-9]*/` (D4) and
   `stat -c '%a %n' /var/snap/zwave-js-ui/[0-9]*/` → all `700`; in the web UI: the
   page loads, the Store browser lists files, a settings change saves, «Backup now» writes a
