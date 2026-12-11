@@ -4,8 +4,15 @@
 # SNAPCTL_STATE and log to SNAPCTL_LOG (SNAPCTL_UNSET_FAIL=1 -> unset exits 1, changes nothing); restart/start/stop log; services prints a table
 # (SNAPCTL_SERVICES_FAIL=1 -> exit 1, SNAPCTL_MAIN_STATE sets the main row's Current).
 # `get -d <ns>...` prints the nested JSON of the state files under those namespaces (no keys -> error rc 1, like snapd) (SNAPCTL_GET_D_RAW overrides, verbatim).
+# Like snapd, unsetting a.b keeps its parent: when a.b was a's last child, `get -d a` shows "a":{} (recorded in $SNAPCTL_STATE/.maps; seen on a real refresh, W-14).
 # Everything else (is-connected, ...) is a quiet no-op.
 log() { [ -z "${SNAPCTL_LOG:-}" ] || printf '%s\n' "$*" >> "$SNAPCTL_LOG"; }
+unset_key() {   # drop the key and everything under it; an a.b unset leaves its parent a as a (possibly empty) map
+    local d="$SNAPCTL_STATE"
+    rm -f "$d/$1" "$d/$1".*
+    [ ! -e "$d/.maps" ] || { awk -v k="$1" '$0 != k && index($0, k ".") != 1' "$d/.maps" > "$d/.maps.n"; mv "$d/.maps.n" "$d/.maps"; }
+    case "$1" in *.*) printf '%s\n' "${1%.*}" >> "$d/.maps" ;; esac
+}
 verb="${1:-}"; [ $# -eq 0 ] || shift
 case "$verb" in
     get) if [ "${1:-}" = "-d" ]; then
@@ -13,6 +20,10 @@ case "$verb" in
              shift   # snapd refuses `get -d` without keys; the requested keys are top-level namespaces
              if [ $# -eq 0 ]; then echo "error: snapctl: get which option?" >&2; exit 1; fi
              j='{}'
+             while IFS= read -r m; do   # parents left behind by unset (sorted: a before a.b, so none is wiped); state files fill them below
+                 case " $* " in *" ${m%%.*} "*) ;; *) continue ;; esac
+                 j="$(P="$m" yq -p=json -o=json -I0 'setpath(strenv(P) | split("."); {})' <<<"$j")"
+             done < <(sort -u "${SNAPCTL_STATE:-/nonexistent}/.maps" 2>/dev/null)
              for f in "${SNAPCTL_STATE:-/nonexistent}"/*; do
                  [ -f "$f" ] || continue
                  case " $* " in *" $(basename "$f" | cut -d. -f1) "*) ;; *) continue ;; esac
@@ -23,7 +34,7 @@ case "$verb" in
          else k="${1//[.-]/_}"; eval "printf '%s' \"\${SNAPCTL_${k}:-}\""; fi ;;
     set) for kv in "$@"; do [ -z "${SNAPCTL_STATE:-}" ] || printf '%s' "${kv#*=}" > "$SNAPCTL_STATE/${kv%%=*}"; log "set $kv"; done ;;
     unset) [ "${SNAPCTL_UNSET_FAIL:-}" != 1 ] || exit 1
-           for k in "$@"; do [ -z "${SNAPCTL_STATE:-}" ] || rm -f "$SNAPCTL_STATE/$k"; log "unset $k"; done ;;
+           for k in "$@"; do [ -z "${SNAPCTL_STATE:-}" ] || unset_key "$k"; log "unset $k"; done ;;
     restart|start|stop) log "$verb $*" ;;
     services) [ "${SNAPCTL_SERVICES_FAIL:-}" != 1 ] || exit 1
         n="${1:-}"; echo "Service  Startup  Current  Notes"
