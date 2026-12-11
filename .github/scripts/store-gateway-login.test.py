@@ -53,10 +53,20 @@ class LoginHelperTest(unittest.TestCase):
         self.assertEqual(calls["login"]["permissions"], ["package-manage", "package-view"])
 
     def test_usage_names_the_flag(self):
+        class NoRealLogin:
+            def __init__(self, *args, **kwargs):
+                raise AssertionError("real login attempted")
+
         err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            self.assertEqual(sgl.main(["store-gateway-login.py", "--bogus", "x"]), 2)
-            self.assertEqual(sgl.main(["store-gateway-login.py", "--unscopd"]), 2)  # a typo is not a file name
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)  # a regression opens its out-file before the login: keep that file out of the repo
+            try:
+                with mock.patch.object(sgl, "StoreClient", NoRealLogin), contextlib.redirect_stderr(err):
+                    self.assertEqual(sgl.main(["store-gateway-login.py", "--bogus", "x"]), 2)
+                    self.assertEqual(sgl.main(["store-gateway-login.py", "--unscopd"]), 2)  # a typo is not a file name
+            finally:
+                os.chdir(cwd)
         self.assertIn("usage: store-gateway-login.py [--unscoped] <out-file>", err.getvalue())
 
     def test_login_reproduces_verified_parameters_and_writes_0600(self):
