@@ -50,7 +50,7 @@ zwave-js-ui.logs       # unified live log view (scrollable via less on a TTY: Ct
                        # dies (exit 1) if a followed stream logs to journald w/o log-observe connected
 zwave-js-ui.backup     # ship ZUI's backups off-box via duplicity (restore|list|status|pick-key|import-key|create-key|export-key|set-credential|unset-credential)
 snap logs zwave-js-ui -f                  # manual fallback when "log to file" is OFF (syslog/journal)
-sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'  # manual fallback when "log to file" is ON (the data dir is root-only; the glob must expand as root)
+sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'  # manual fallback when "log to file" is ON (the logs are root-only, and the README's host command makes the dir root-only too; the glob must expand as root)
 ```
 
 ## Architecture
@@ -76,7 +76,7 @@ Snap users set config with `snap set zwave-js-ui server.host=0.0.0.0` (namespace
 
 ### Snap lifecycle hooks (`src/hooks/`, organized into `snap/hooks` at build)
 
-`install`, `post-refresh` and `configure` each call `secure_data_dirs` (`src/helper/functions`): it sets mode 0700 on `$SNAP_DATA` and `$SNAP_COMMON` only — never recursive, and it always returns 0 (a failure is logged, never fails the hook). Revisions are separate directories, so the previous revision's copy stays 0755 until the user runs the one-off host command in the README's Security section; the hooks cannot reach it. Every `install`/`post-refresh` step must log and carry on: a failing hook makes snapd undo the install or refresh.
+`install`, `post-refresh` and `configure` each call `secure_data_dirs` (`src/helper/functions`): it removes group/other bits from the **direct children** of `$SNAP_DATA` and `$SNAP_COMMON` (`find -mindepth 1 -maxdepth 1 ! -type l -perm /077 -exec chmod go-rwx`) — never the two directories (strict confinement denies chmod on them: AppArmor `denied_mask="w"`, seen on the cabin Pi, W-4), never recursive (a 0700 child dir hides everything below it), never through a symlink, and it always returns 0 (a failure is logged, never fails the hook). Revisions are separate directories, so the previous revision's copy stays 0755 until the user runs the one-off host command in the README's Security section; the hooks cannot reach it. Every `install`/`post-refresh` step must log and carry on: a failing hook makes snapd undo the install or refresh.
 
 - `configure` — calls `secure_data_dirs` first (before validation, so a rejected `snap set` still tightens the modes), seeds defaults (so `snap unset` means "back to the default"), then validates every catalog key with `validate_config`, then the cookie-secure/ssl cross rule (`validate_cross_config`), then rejects unknown keys in the known namespaces (`unknown_config_keys`; an empty group such as the `"session":{}` snapd leaves after `snap unset session.cookie-secure` is not a key, W-14), then restarts the daemon **only if it is active and `daemon_config_digest` differs from the digest `env-wrapper` recorded at its last start**. Runs on every `snap set` and, courtesy of snapd, after the services start on install/refresh — the digest keeps that from being a second restart.
 - `install` — seeds defaults, calls `secure_data_dirs`, then disables the daemon (the user enables it explicitly with `zwave-js-ui.enable`).
