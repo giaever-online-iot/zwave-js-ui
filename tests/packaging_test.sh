@@ -33,4 +33,19 @@ assert_contains "$(yq -p json '.extends[]' "$RJ")" "helpers:pinGitHubActionDiges
 ga="$(yq -p json -o json -I0 '.packageRules[] | select(.matchManagers[0] == "github-actions")' "$RJ")"
 assert_contains "$ga" '"groupName":"GitHub Actions"' "D12: grouped actions rule"; assert_contains "$ga" '"schedule":["before 6am on monday"]' "D12: weekly"
 assert_not_contains "$ga" "automerge" "D12: actions stay manual"
+# D13: gum pinned to a commit; every Renovate regex manager still matches snapcraft.yaml
+assert_eq "$(yq '.parts.gum.source-tag // "none"' "$Y")" "none" "D13: no source-tag"
+[[ "$(yq '.parts.gum.source-commit' "$Y")" =~ ^[0-9a-f]{40}$ ]]; assert_status "$?" 0 "D13: 40-hex source-commit"
+out="$(python3 -I - "$RJ" "$Y" <<'PY'
+import json, re, sys
+cfg = json.load(open(sys.argv[1])); text = open(sys.argv[2]).read()
+for m in cfg["customManagers"]:
+    for s in m["matchStrings"]:
+        hits = list(re.finditer(s.replace("(?<", "(?P<"), text))
+        print(len(hits), sorted(hits[0].groupdict().items()) if hits else "-")
+PY
+)"
+assert_contains "$out" "('currentValue', 'v0.17.0'), ('depName', 'charmbracelet/gum')" "D13: gum manager matches with depName/tag"
+assert_contains "$out" "currentDigest" "D13: gum manager captures the digest"
+assert_eq "$(printf '%s\n' "$out" | grep -c '^1 ')" "3" "D13: each of the three managers matches exactly once"
 finish

@@ -30,7 +30,7 @@
         "/^snap/snapcraft\\.yaml$/"
       ],
       "matchStrings": [
-        "# renovate: depName=(?<depName>[^\\s]+)\\n\\s+source-tag: (?<currentValue>v[\\d.]+)"
+        "# renovate: depName=(?<depName>\\S+) tag=(?<currentValue>v[\\d.]+)\\n\\s+source-commit: (?<currentDigest>[0-9a-f]{40})"
       ],
       "datasourceTemplate": "github-releases"
     },
