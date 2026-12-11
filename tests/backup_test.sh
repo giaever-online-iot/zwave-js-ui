@@ -345,6 +345,17 @@ _rc=0; [[ "$o" != *"store browser"* ]] || _rc=1; assert_status "$_rc" 0 "R6: no 
 assert_contains "$(usage)" "3D (three days ago)" "R7: usage documents <time>"
 rm -rf "$t9c" "$t9d"
 
+# W-4 fix wave 4: the root path (sudo, the 03:00 timer) runs under umask 077, so what backup creates is private
+t9u="$(mktemp -d)"; t9ud="$(mktemp -d)"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "$SNAP_COMMON/dup.argv"\n' > "$t9u/dup.sh"; chmod +x "$t9u/dup.sh"
+( umask 022; ARCHIVE_DIR="$t9u/duplicity-cache"; SNAP_COMMON="$t9u" SNAP_DATA="$t9ud" DUP_PY="$t9u/dup.sh" SNAPCTL_backup_target='sftp://nas/zui' SNAPCTL_backup_encrypt=false main restore ) >/dev/null 2>&1
+assert_status "$?" 0 "U1: restore under a 022 caller umask rc 0"
+ulast="$(awk '{print $NF}' "$t9u/dup.argv")"
+assert_eq "$(stat -c %a "$t9ud/restored" 2>&1)" "700" "U1: restored/ is created 700"
+assert_eq "$(stat -c %a "$ulast" 2>&1)" "700" "U1: the restored/<stamp> dir is created 700"
+assert_eq "$(stat -c %a "$t9u/duplicity-cache" 2>&1)" "700" "U1: a new duplicity-cache is created 700"
+rm -rf "$t9u" "$t9ud"
+
 # ---- Task 10: name the missing gpg-public-keys interface; honest agent error (D10, D15) ----
 t10c="$(mktemp -d)"
 # Opt-in stub variant (local to each subshell): is-connected follows SNAPCTL_CONNECTED

@@ -606,6 +606,7 @@ main() {
     esac
 
     require_root
+    umask 077   # W-4: root runs (sudo, the 03:00 timer) create restored/<stamp>, duplicity-cache etc. owner-only
     mkdir -p "$ARCHIVE_DIR"
     export GNUPGHOME="${SNAP_COMMON:-/tmp}/.gnupg"   # snap-local keyring (confirmed by the GPG spike)
     # duplicity is pip-installed (--no-deps) into $SNAP/usr/lib/python3/dist-packages,
