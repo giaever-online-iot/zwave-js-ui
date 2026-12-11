@@ -55,6 +55,8 @@
         "node"
       ],
       "allowedVersions": "<23",
+      "description": "Node 22.x bumps automerge on a green build once 3 days old (cooldown chosen by Joachim 2026-12-10, W-4 D15).",
+      "minimumReleaseAge": "3 days",
       "automerge": true,
       "commitMessageTopic": "Node.js",
       "labels": [
@@ -65,6 +67,7 @@
       ]
     },
     {
+      "description": "Upstream releases (majors too) automerge on a green build once 3 days old, so a bad or poisoned release has time to be pulled first (Joachim 2026-12-10, W-4 D15).",
       "matchPackageNames": [
         "zwave-js/zwave-js-ui"
       ],
@@ -73,6 +76,7 @@
         "minor",
         "patch"
       ],
+      "minimumReleaseAge": "3 days",
       "automerge": true,
       "commitMessageTopic": "zwave-js-ui",
       "labels": [

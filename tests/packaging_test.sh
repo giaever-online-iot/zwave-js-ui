@@ -48,4 +48,11 @@ PY
 assert_contains "$out" "('currentValue', 'v0.17.0'), ('depName', 'charmbracelet/gum')" "D13: gum manager matches with depName/tag"
 assert_contains "$out" "currentDigest" "D13: gum manager captures the digest"
 assert_eq "$(printf '%s\n' "$out" | grep -c '^1 ')" "3" "D13: each of the three managers matches exactly once"
+# D15: 3-day cooldown on the rules that reach users; automerge unchanged (Joachim, 2026-12-10)
+for p in node zwave-js/zwave-js-ui; do
+    r="$(P="$p" yq -p json -o json -I0 '.packageRules[] | select(.matchPackageNames[0] == strenv(P))' "$RJ")"
+    assert_contains "$r" '"minimumReleaseAge":"3 days"' "D15: $p waits 3 days"
+    assert_contains "$r" '"automerge":true' "D15: $p still automerges"
+done
+assert_contains "$(yq -p json '.packageRules[] | select(.matchPackageNames[0] == "zwave-js/zwave-js-ui") | .matchUpdateTypes | join(",")' "$RJ")" "major,minor,patch" "D15: majors still included"
 finish
