@@ -207,17 +207,21 @@ service_state() {              # "enabled active", "disabled inactive", or "unkn
     echo "${line:-unknown}"
 }
 
-# W-4 D2 (audit D10): make the two data directories owner-only. Directories only, never
-# recursive; never fails (a failing hook makes snapd undo the refresh): a denied chmod logs.
+# W-4 D2 (audit D10): make what the two data directories hold owner-only. Confinement denies
+# chmod on $SNAP_DATA and $SNAP_COMMON themselves, so this tightens their DIRECT children: a
+# child directory at 0700 makes everything below it unreachable, so it is never recursive.
+# Symlinks are skipped (chmod would follow them out of the directory). Never fails (a failing
+# hook makes snapd undo the refresh): a failed chmod logs.
 function secure_data_dirs {
-    local d
+    local d n
     for d in "${SNAP_DATA:-}" "${SNAP_COMMON:-}"; do
         [ -n "${d}" ] && [ -d "${d}" ] || continue
-        [ "$(stat -c %a "${d}" 2>/dev/null)" = 700 ] && continue
-        if chmod 700 "${d}" 2>/dev/null; then
-            lprint "${d}: now owner-only"
+        n="$(find "${d}" -mindepth 1 -maxdepth 1 ! -type l -perm /077 -printf . 2>/dev/null | wc -c)"
+        [ "${n}" -gt 0 ] 2>/dev/null || continue
+        if find "${d}" -mindepth 1 -maxdepth 1 ! -type l -perm /077 -exec chmod go-rwx {} + 2>/dev/null; then
+            lprint "${d}: ${n} item(s) made owner-only"
         else
-            lprint "could not make ${d} owner-only — other local accounts may read settings.json"
+            lprint "could not make the files in ${d} owner-only — other local accounts may read settings.json"
         fi
     done
     return 0
