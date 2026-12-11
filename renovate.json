@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    "helpers:pinGitHubActionDigests"
   ],
   "constraints": {
     "uv": ">=0.11.16"
@@ -155,6 +156,21 @@
       "automerge": true,
       "labels": [
         "dependencies"
+      ]
+    },
+    {
+      "description": "GitHub Actions are pinned to commit SHAs (W-4 D12). Minor, patch and digest moves come as one weekly PR, merged by hand; majors stay separate PRs, also manual.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "GitHub Actions",
+      "schedule": [
+        "before 6am on monday"
       ]
     }
   ]

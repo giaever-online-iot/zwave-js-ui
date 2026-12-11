@@ -29,7 +29,7 @@ jobs:
     outputs:
       build: ${{ steps.f.outputs.build }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Detect build-affecting changes
@@ -60,7 +60,7 @@ jobs:
       archs: ${{ steps.meta.outputs.archs }}
       archs_csv: ${{ steps.meta.outputs.archs_csv }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve version / track / archs
         id: meta
         run: |
@@ -90,7 +90,7 @@ jobs:
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
       SNAPCRAFT_GATEWAY_CREDENTIALS: ${{ secrets.SNAPCRAFT_GATEWAY_CREDENTIALS }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install snapcraft
         run: sudo snap install snapcraft --classic
       - name: Install store client
@@ -140,7 +140,7 @@ jobs:
       SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
       LAUNCHPAD_WAIT_MINUTES: '90'   # W-12 D5/Q2: hand over to the collector after 90 min
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0         # snapcraft remote-build refuses shallow clones
       - name: Install snapcraft
@@ -165,7 +165,7 @@ jobs:
       # by name would put an error annotation on every normal build (review finding 4).
       - name: Launchpad state record from an earlier attempt (W-12)
         if: ${{ github.run_attempt != '1' }}
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true   # a re-run of a leg that never handed over has none
         with:
           name: lp-queued-${{ matrix.arch }}
@@ -182,7 +182,7 @@ jobs:
         run: .github/scripts/remote-build.sh "$ARCH"
       - name: Record the queued Launchpad build (W-12)
         if: ${{ steps.build.outputs.queued == '1' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lp-queued-${{ matrix.arch }}
           path: ${{ runner.temp }}/lp-state-out/lp-queued-${{ matrix.arch }}.json
@@ -213,7 +213,7 @@ jobs:
           mkdir -p out && : > "out/uploaded-$ARCH"
       - name: Upload published marker
         if: ${{ steps.publish.outcome == 'success' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: uploaded-${{ matrix.arch }}
           path: out/uploaded-${{ matrix.arch }}
@@ -221,7 +221,7 @@ jobs:
           if-no-files-found: error
       - name: Snap artifact (record; off the publish path)
         if: ${{ steps.build.outputs.snaps != '0' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snap-${{ matrix.arch }}
           path: ${{ env.SNAP_NAME }}*${{ matrix.arch }}.snap
@@ -244,7 +244,7 @@ jobs:
           echo "BUILDLOG=$out" >> "$GITHUB_ENV"
       - name: Upload snapcraft log artifact
         if: ${{ always() && steps.build.outputs.snaps == '0' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: buildlog-${{ matrix.arch }}
           path: ${{ env.BUILDLOG }}
@@ -283,16 +283,16 @@ jobs:
       queued: ${{ steps.r.outputs.queued }}   # W-12: arch CSV still queued on Launchpad (names only), read by gate
       missing: ${{ steps.r.outputs.missing }}  # W-12 F1: arch CSV not published (names only); gate subtracts queued
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download published markers
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: uploaded-*
           path: markers
           merge-multiple: true
         continue-on-error: true
       - name: Download build logs
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: buildlog-*
           path: buildlogs
@@ -300,7 +300,7 @@ jobs:
         continue-on-error: true
       # W-12: the records of legs that handed their Launchpad build over.
       - name: Download Launchpad state records (W-12)
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: lp-queued-*
           path: lpstate
@@ -354,7 +354,7 @@ jobs:
           echo "missing=$missing" >> "$GITHUB_OUTPUT"
           echo "queued=$(printf '%s' "$QUEUED_LINKS" | tr ',' '\n' | cut -d= -f1 | paste -sd, -)" >> "$GITHUB_OUTPUT"
       - name: Sticky PR comment
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           BODY: ${{ steps.r.outputs.body }}
         with:
@@ -392,7 +392,7 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Require a published build for build-affecting PRs
         env:
           EVENT_NAME: ${{ github.event_name }}

@@ -28,4 +28,9 @@ for _t in integation "full-fledge " "MQTT apis" "«" "Z-wave"; do assert_not_con
 assert_contains "$(cat "$C")" "03:00" "CLAUDE.md: timer time"
 assert_contains "$(cat "$C")" "restored/" "CLAUDE.md: restore destination"
 assert_contains "$(cat "$C")" "unknown_config_keys" "CLAUDE.md: unknown keys"
+RJ="$ROOT/renovate.json"
+assert_contains "$(yq -p json '.extends[]' "$RJ")" "helpers:pinGitHubActionDigests" "D12: pin preset"
+ga="$(yq -p json -o json -I0 '.packageRules[] | select(.matchManagers[0] == "github-actions")' "$RJ")"
+assert_contains "$ga" '"groupName":"GitHub Actions"' "D12: grouped actions rule"; assert_contains "$ga" '"schedule":["before 6am on monday"]' "D12: weekly"
+assert_not_contains "$ga" "automerge" "D12: actions stay manual"
 finish

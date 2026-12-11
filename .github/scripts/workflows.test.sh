@@ -106,7 +106,7 @@ check "gate step env: five vars, today's values" "EVENT_NAME,BUILD,REPORT,QUEUED
 # shellcheck disable=SC2016  # literal ${{ }} workflow text, matched as written
 check "gate step env values" '${{ github.event_name }}|${{ needs.changes.outputs.build }}|${{ needs.report.result }}|${{ needs.report.outputs.queued }}|${{ needs.report.outputs.missing }}' \
   "$(yq '.jobs.gate.steps[] | select(.run) | .env | [.EVENT_NAME, .BUILD, .REPORT, .QUEUED, .MISSING] | join("|")' "$PB")"
-check "gate job's first step is checkout@v7" "actions/checkout@v7" "$(yq '.jobs.gate.steps[0].uses' "$PB")"
+check "gate job's first step is a SHA-pinned checkout" "true" "$(yq '.jobs.gate.steps[0].uses | test("^actions/checkout@[0-9a-f]{40}$")' "$PB")"
 # shellcheck disable=SC2016  # literal ${{ }} workflow text, matched as written
 check "gate needs [changes, report], if always()" 'changes,report ${{ always() }}' \
   "$(yq '(.jobs.gate.needs | join(",")) + " " + .jobs.gate.if' "$PB")"
@@ -128,6 +128,10 @@ for f in "$WF"/*.yml "$WF"/*.yaml; do
   [ "$n" = 0 ] || offenders="$offenders $(basename "$f"):$n"
 done
 check "no \${{ }} inside run: or with.script:" "" "${offenders# }"
+
+# 6. Every action is pinned to a commit and names its version for Renovate (W-4 D12, audit D15).
+unpinned="$(grep -hE '^\s*(- )?uses:' "$WF"/*.yml | grep -vE 'uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40} # v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^ *//' | paste -sd'|' -)"
+check "every uses: is @<40-hex> # vX.Y.Z" "" "$unpinned"
 
 [ "$fail" -eq 0 ] && echo "All workflow tests passed." || echo "Some workflow tests FAILED."
 exit "$fail"
