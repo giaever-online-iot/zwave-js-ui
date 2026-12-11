@@ -46,8 +46,10 @@ D13 below pins the commit instead of the tag.
 
 ## Goals
 
-- `$SNAP_DATA` and `$SNAP_COMMON` are mode 0700 after install, after every refresh and
-  after every `snap set`, and files the daemon creates are owner-only.
+- Everything `$SNAP_DATA` and `$SNAP_COMMON` hold is owner-only after install, after every
+  refresh and after every `snap set` (their direct children are 0700/0600; the two
+  directories themselves stay as snapd made them, see D2), and files the daemon creates are
+  owner-only.
 - No backup password in snap config, in a process's argv, or in any printed output;
   existing installs are migrated at refresh without the user doing anything.
 - No `${{ }}` inside any workflow's `run:`; values that come from the PR are validated
@@ -75,7 +77,8 @@ D13 below pins the commit instead of the tag.
   snapd undo the refresh. Every new step logs and carries on.
 - No secret value in any log, message, argv or test output, ever.
 - No new snap config key. The credentials file has a fixed path.
-- No `chmod -R`: the wave tightens two directories, it does not rewrite the user's files.
+- No `chmod -R`: the wave tightens the direct children of the two directories, nothing
+  deeper, and never follows a symlink.
 
 ## Constraints
 
@@ -112,11 +115,13 @@ D13 below pins the commit instead of the tag.
 ## Approaches considered
 
 **Data directories (audit D10).**
-(a) `chmod 700` on the two directories from the hooks; (b) `umask 077` for the daemon
-only; (c) both. (b) alone leaves every file that exists today as it is, and the previous
-revision's copy too. (a) alone protects everything under the two directories at once but
-not files the daemon writes elsewhere (`backup.dir` may point at a USB stick). **Chosen:
-(c)**, (a) as the fix and (b) as one line of defence in depth (D2, D3).
+(a) the hooks make what the two directories hold owner-only; (b) `umask 077` for the
+daemon only; (c) both. (b) alone leaves every file that exists today as it is, and the
+previous revision's copy too. (a) alone protects everything under the two directories at
+once but not files the daemon writes elsewhere (`backup.dir` may point at a USB stick).
+**Chosen: (c)**, (a) as the fix and (b) as one line of defence in depth (D2, D3). (a) first
+meant `chmod 700` on the two directories; the device check showed confinement forbids that
+(D2), so it tightens their direct children instead.
 
 **Where backup credentials live (audit D9).**
 (a) A root-only file at a fixed path, loaded by the backup command; (b) a new
@@ -142,29 +147,45 @@ before it lands. Joachim merges.
 extends #271's test. One PR gives one per-PR snap to check on a device; commit-per-decision
 keeps the review readable and any one decision revertable.
 
-### D2. The hooks make `$SNAP_DATA` and `$SNAP_COMMON` owner-only (audit D10)
+### D2. The hooks make what `$SNAP_DATA` and `$SNAP_COMMON` hold owner-only (audit D10)
 New helper `secure_data_dirs` in `src/helper/functions`: for each of `$SNAP_DATA` and
-`$SNAP_COMMON` that exists and is not already 0700, `chmod 700` it and log
-`<dir>: now owner-only`; if `chmod` fails, log `could not make <dir> owner-only — other
-local accounts may read settings.json` and carry on; always return 0. Called:
+`$SNAP_COMMON` that exists, it removes group and other permissions from every **direct
+child** that has any and is not a symlink:
+`find "$d" -mindepth 1 -maxdepth 1 ! -type l -perm /077 -exec chmod go-rwx {} +`.
+It never changes the two directories themselves. When it changed something it logs
+`<dir>: <n> item(s) made owner-only` (the count only, never names); when nothing needed
+changing it logs nothing; if `chmod` fails it logs `could not make the files in <dir>
+owner-only — other local accounts may read settings.json` and carries on; it always
+returns 0. Called:
 - `install`, right after `test_default_config`;
 - `post-refresh`, first, before anything else;
 - `configure`, right after sourcing the libraries, **before** validation, so a rejected
   `snap set` still tightens the modes.
-Directories only, never recursive.
-**Why:** a 0700 directory makes everything below it unreachable to other accounts, files
-the daemon already wrote with 0644 included, without touching them. `post-refresh` runs
-before snapd starts the services, so the daemon never runs a new revision under a
-0755 directory; `install` covers fresh installs before the first start; `configure` runs
-on every `snap set` and after every install and refresh, so it heals a mode changed by
-hand. Every process that reads these trees runs as root: the daemon, every hook, the
-`backup` timer and the root `backup` subcommands, `logs`, `ui`. The non-root commands
-(`help`, `backup list-keys`/`pick-key`) read nothing there (checked on #260: no
-`SNAP_DATA`/`SNAP_COMMON` use in `src/bin/help`, and the two backup subcommands use the
-user's `~/.gnupg`). The one consumer of the `store-dir` content slot, the org's
-`code-server` snap, says in its own description that the plug works «only for the daemon
-or root user»; its daemon runs as root. Never failing keeps the refresh safe: a denied
-`chmod` must not undo a refresh.
+Direct children only, never recursive, never through a symlink.
+**Why:** the first version ran `chmod 700` on the two directories, and the device check
+(cabin Pi, rev 1129, 2026-12-11) showed strict confinement forbids it: AppArmor denied
+every call, «operation="chmod" profile="snap.zwave-js-ui.hook.post-refresh"
+name="/var/snap/zwave-js-ui/1129/" denied_mask="w"», the same for `common/` and under
+`hook.configure`. A snap may write `@{SNAP_DATA}/**` and `@{SNAP_COMMON}/**` but not the
+two directories, so they stay 0755 and their children were readable (`config/`, `logs/`,
+`.ext-config/` 0755; `nodes.json`, the `*.jsonl` stores and `settings.json` 0644). The
+children are inside the allowed paths. A child directory at 0700 makes everything below it
+unreachable to other accounts, so one level is enough and nothing deeper is rewritten; a
+child file at 0600 cannot be read. The protection is the same as a 0700 directory except
+that other accounts can still list the top-level names (e.g. that `settings.json` exists),
+not open them. Symlinks are skipped because `chmod` follows them and could change a file
+outside the snap's directories. `post-refresh` runs before snapd starts the services, so
+the daemon never runs a new revision with readable children; `install` covers fresh
+installs before the first start; `configure` runs on every `snap set` and after every
+install and refresh, so it heals a mode changed by hand. With D3's umask, new files are
+private anyway, so this is a one-time tightening plus healing. Every process that reads
+these trees runs as root: the daemon, every hook, the `backup` timer and the root `backup`
+subcommands, `logs`, `ui`. The non-root commands (`help`, `backup list-keys`/`pick-key`)
+read nothing there (checked on #260: no `SNAP_DATA`/`SNAP_COMMON` use in `src/bin/help`,
+and the two backup subcommands use the user's `~/.gnupg`). The one consumer of the
+`store-dir` content slot, the org's `code-server` snap, says in its own description that
+the plug works «only for the daemon or root user»; its daemon runs as root. Never failing
+keeps the refresh safe: a denied `chmod` must not undo a refresh.
 
 ### D3. The daemon and `exec` run with `umask 077` (audit D10)
 `src/helper/env-wrapper` sets `umask 077` just before its final `exec`.
@@ -392,7 +413,7 @@ All new tests must fail on the code before the change (the plan mutation-checks 
 
 | Decision | Suite | What it asserts |
 |---|---|---|
-| D2 | `tests/hooks_test.sh` | after `install`, `post-refresh`, `configure` (and a `configure` whose validation fails): both dirs `700`; a dir already 700 is not logged; a `chmod` that fails (fixture `chmod` on `PATH` exiting 1) → hook rc 0 and the «could not» line in syslog |
+| D2 | `tests/hooks_test.sh` | after `install`, `post-refresh`, `configure` (and a `configure` whose validation fails): in both dirs a 644 file and a 755 dir lose group/other bits, an entry already private is untouched, entries below a child dir are untouched, the count is logged; nothing to change → nothing logged; a symlink to a file outside is not followed (its target keeps its mode); no `chmod` is attempted on the two dirs themselves (logging fixture `chmod`); a `chmod` that fails (fixture `chmod` on `PATH` exiting 1) → hook rc 0 and the «could not» line in syslog |
 | D3 | `tests/env_wrapper_test.sh` | the exec'd fixture command sees `umask` `0077` |
 | D5, D6, D9 | `tests/backup_test.sh` | parse: literal values incl. `=`, `#`, spaces, quotes; comments/blank lines skipped; unknown name skipped and logged by name; exported only for backup/restore/list; mode 0644 → tightened to 600 and logged; foreign owner (fixture `stat`) → refuse + `backup.last` `failed`; `set-credential` via stdin writes 0600, replaces, keeps other lines, refuses `FTP_PASSWORD` and unknown names; `unset-credential`; `status` shows names only; status row and restore hint redacted; a sentinel password never appears in stdout/stderr/syslog or in the logged duplicity command |
 | D7 | `tests/catalog_test.sh` | `sftp://u:p@h/x`, `b2://id:key@bucket`, `sftp://u:p%40x@h/x` rejected, message has no value; `sftp://u@h:22/x`, `sftp://u@[::1]/x`, `file:///x`, `s3://b/p` accepted |
@@ -426,9 +447,9 @@ on `renovate.json` before committing D12/D13/D15.
   reports that the track exists, and the next PR's `ensure-track` shows the same scope line.
 - **S6 — Him (yours: refreshes the live Z-Wave controller on his device):** on the device,
   `sudo snap refresh zwave-js-ui --channel=v<MM>/edge/pr-<N>`, then:
-  `stat -c '%a %U %n' /var/snap/zwave-js-ui/current/ /var/snap/zwave-js-ui/common/` → both
-  `700 root`; as his normal user `cat /var/snap/zwave-js-ui/current/settings.json` →
-  «Permission denied»; `sudo chmod 700 /var/snap/zwave-js-ui/[0-9]*/` (D4) and
+  `sudo stat -c '%a %n' /var/snap/zwave-js-ui/current/* /var/snap/zwave-js-ui/common/*` →
+  every entry `700` or `600` (symlinks excepted); as his normal user
+  `cat /var/snap/zwave-js-ui/current/settings.json` → «Permission denied»; `sudo chmod 700 /var/snap/zwave-js-ui/[0-9]*/` (D4) and
   `stat -c '%a %n' /var/snap/zwave-js-ui/[0-9]*/` → all `700`; in the web UI: the
   page loads, the Store browser lists files, a settings change saves, «Backup now» writes a
   backup; `sudo zwave-js-ui.backup status` shows a `credentials` row.
