@@ -141,7 +141,7 @@ cmd_status() {                 # render current backup config as a table
         *)       timer="disabled" ;;
     esac
     ui_kv \
-        "target"                     "${target:-(unset)}" \
+        "target"                     "$(if [ -n "$target" ]; then redact_url "$target"; else printf '(unset)'; fi)" \
         "credentials"                "$(n="$(backup_env_names)"; printf '%s' "${n:-(none)}")" \
         "dir"                        "$(backup_dir)" \
         "last run"                   "$(last_run_row)" \
@@ -672,7 +672,7 @@ main() {
                 # Decryption needs the staged gpg-agent (see build_restore_cmd).
                 if ! ensure_agent; then
                     ui_err "Cannot decrypt on this device. Restore on another machine instead:"
-                    ui_print "  duplicity restore $(cfg target) <dest-dir>   # with your private key in that machine's keyring" >&2
+                    ui_print "  duplicity restore $(redact_url "$(cfg target)") <dest-dir>   # with your private key in that machine's keyring" >&2
                     exit 1
                 fi
                 ui_print "Restoring into ${dest}; you may be prompted for your GPG key passphrase." >&2

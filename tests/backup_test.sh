@@ -426,4 +426,10 @@ assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=NEWSENTINEL" "W7: file unchanged afte
 assert_eq "$(find "$SNAP_COMMON" -maxdepth 1 -name '.backup.env.*' | wc -l)" "0" "W7: no temp files left behind"
 rm -f "$BE"; assert_contains "$(cmd_status 2>&1)" "(none)" "W6: no file -> (none)"
 
+# D9: status and the restore hint print the target redacted
+out="$(SNAPCTL_backup_target='sftp://u:SENTINEL@h/x' cmd_status 2>&1)"
+assert_contains "$out" "sftp://<redacted>@h/x" "R1: status target redacted"; assert_not_contains "$out" "SENTINEL" "R1: no password"
+out="$( ensure_agent() { return 1; }; SNAPCTL_backup_target='sftp://u:SENTINEL@h/x' SNAPCTL_backup_encrypt_key=F0F0 main restore --into "$SNAP_DATA/r1" 2>&1 )"
+assert_contains "$out" "duplicity restore sftp://<redacted>@h/x <dest-dir>" "R2: restore hint redacted"; assert_not_contains "$out" "SENTINEL" "R2: no password"
+
 finish
