@@ -113,6 +113,39 @@ sanitize_config() {   # unset every stored value validate_config rejects (needs 
 	return 0
 }
 
+# W-4 D8: split a URL read on stdin into "<URL without the password>\n<decoded password>".
+# rc 3: no password; rc 4: a password backup.env cannot hold (empty, CR or LF). urllib.parse
+# is what duplicity parses the URL with.
+BACKUP_PW_SPLIT_PY='import sys, urllib.parse as u
+p = u.urlsplit(sys.stdin.readline().rstrip("\n"))
+if p.password is None: sys.exit(3)
+pw = u.unquote(p.password)
+if not pw or "\n" in pw or "\r" in pw: sys.exit(4)
+userinfo, _, host = p.netloc.rpartition("@")
+user = userinfo.partition(":")[0]
+print(u.urlunsplit((p.scheme, (user + "@" if user else "") + host, p.path, p.query, p.fragment)))
+print(pw)'
+
+migrate_backup_password() {   # post-refresh, BEFORE sanitize_config (D7 would make it delete the target)
+	# Moves a backup.target password into backup.env as BACKEND_PASSWORD. Never fails the hook;
+	# the password is never in argv or a log: the URL reaches python on stdin, the password
+	# comes back on stdout and reaches backup_env_set on stdin (printf is a builtin). Python's
+	# stderr goes to /dev/null: a traceback could quote the input line.
+	local target out rc
+	target="$(snapctl get backup.target 2>/dev/null)"
+	[[ "$target" =~ $BACKUP_TARGET_PW_RE ]] || return 0
+	out="$(printf '%s\n' "$target" | "$SNAP/usr/bin/python3" -I -c "$BACKUP_PW_SPLIT_PY" 2>/dev/null)"
+	rc=$?
+	if [ "$rc" -eq 0 ] && [ "$out" != "${out#*$'\n'}" ] \
+		&& printf '%s\n' "${out#*$'\n'}" | backup_env_set BACKEND_PASSWORD \
+		&& snapctl set "backup.target=${out%%$'\n'*}"; then
+		lprint "backup.target: moved its password into \$SNAP_COMMON/backup.env (BACKEND_PASSWORD)"
+	else
+		lprint "backup.target: could not move its password into backup.env; the target is left as it is"
+	fi
+	return 0
+}
+
 unknown_config_keys() {   # stored snap config keys the catalog does not know, one per line (never values)
 	# snapd's `snapctl get -d` needs keys, so ask for the known namespaces; a stray key under an
 	# unknown top-level namespace cannot be seen this way (accepted). Only direct children of maps are

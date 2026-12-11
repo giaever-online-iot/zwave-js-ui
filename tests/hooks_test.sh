@@ -117,4 +117,27 @@ assert_contains "$(cat "$LOGGER_LOG")" "could not make $SNAP_DATA owner-only —
 reset_state "${VALID[@]}"; loosen; run_hook install; assert_status "$?" 0 "M5: chmod fails -> install rc 0 (set -e hook)"
 rm -f "$T/bin/chmod"
 ( source "$ROOT/src/helper/functions"; SNAP_DATA="$T/missing" SNAP_COMMON="" secure_data_dirs ); assert_status "$?" 0 "M6: missing/unset dir -> rc 0"
+# D8: post-refresh moves a URL password into backup.env before sanitize_config
+FS="$T/snap"; mkdir -p "$FS/usr/bin"; ln -sfn "$ROOT/src/helper" "$FS/helper"; ln -sf "$(command -v python3)" "$FS/usr/bin/python3"
+BE="$SNAP_COMMON/backup.env"
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:p%40SENT:x@h/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B1: rc 0"
+assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@h/x" "B1: target without the password, kept (not sanitized away)"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@SENT:x" "B1: decoded password (with :) stored"; assert_eq "$(stat -c %a "$BE")" "600" "B1: 0600"
+assert_not_contains "$(cat "$LOGGER_LOG" "$SNAPCTL_LOG" "$T/stdout" "$T/stderr")" "SENT" "B1: never in syslog, snapctl argv or output"
+assert_contains "$(cat "$LOGGER_LOG")" "moved its password into" "B1: logged"
+: > "$SNAPCTL_LOG"; : > "$LOGGER_LOG"; SNAP="$FS" run_hook post-refresh
+assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B2: second run is a no-op (no moved/could-not line)"; assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=p@SENT:x" "B2: file unchanged"
+printf 'BACKEND_PASSWORD=old\nAWS_DEFAULT_REGION=eu\n' > "$BE"; chmod 600 "$BE"
+reset_state "${VALID[@]}" 'backup.target=sftp://u:new@h/x'; SNAP="$FS" run_hook post-refresh
+assert_eq "$(cat "$BE")" $'AWS_DEFAULT_REGION=eu\nBACKEND_PASSWORD=new' "B3: existing BACKEND_PASSWORD replaced, other lines kept"
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:SENT%0Aline@h/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B4: newline password -> rc 0"
+_rc=0; [ ! -e "$BE" ] || _rc=1; assert_status "$_rc" 0 "B4: no backup.env written"
+assert_contains "$(cat "$LOGGER_LOG")" "could not move its password" "B4: logged"; assert_contains "$(cat "$LOGGER_LOG")" "backup.target: removed invalid value" "B4: sanitize_config then removes the target"
+assert_not_contains "$(cat "$LOGGER_LOG" "$SNAPCTL_LOG")" "SENT" "B4: never logged"
+rm -f "$BE"; printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/mktemp"; chmod +x "$T/bin/mktemp"   # the writer's temp file cannot be made
+reset_state "${VALID[@]}" 'backup.target=sftp://u:SENT@h/x'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B5: write failure -> rc 0"
+rm -f "$T/bin/mktemp"; assert_contains "$(cat "$LOGGER_LOG")" "could not move its password" "B5: logged"
+assert_eq "$(grep -c '^set backup.target' "$SNAPCTL_LOG")" "0" "B5: target not rewritten when the password was not stored"
+reset_state "${VALID[@]}" 'backup.target=sftp://u@h/x'; SNAP="$FS" run_hook post-refresh; assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@h/x" "B6: no password -> untouched"
+assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B6: and nothing logged"
 finish
