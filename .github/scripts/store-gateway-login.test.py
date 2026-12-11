@@ -19,6 +19,7 @@ spec.loader.exec_module(sgl)
 
 GH_SET = "  gh secret set SNAPCRAFT_GATEWAY_CREDENTIALS --repo giaever-online-iot/zwave-js-ui < "
 SHRED = "Then delete the local copy: shred -u "
+HINT = "If ensure-track later fails with 401/403 (the gateway refused the snap scope), re-mint with: store-gateway-login.py --unscoped "
 
 
 def fake_client(calls):
@@ -82,7 +83,7 @@ class LoginHelperTest(unittest.TestCase):
             {
                 "base_url": "https://api.charmhub.io",
                 "storage_base_url": "https://storage.snapcraftcontent.com",
-                "endpoints": sgl.endpoints.CHARMHUB,
+                "endpoints": sgl.ENDPOINTS,
                 "application_name": "zwave-js-ui-ci",
                 "user_agent": "zwave-js-ui-ci/1.0",
                 "ephemeral": True,
@@ -102,8 +103,21 @@ class LoginHelperTest(unittest.TestCase):
         self.assertEqual(lines[1], f"Credential written to {path} (0600; valid 365 days). Set the repo secret with:")
         self.assertEqual(lines[2], GH_SET + shlex.quote(path))
         self.assertEqual(lines[3], SHRED + shlex.quote(path))
-        self.assertEqual(len(lines), 4)
+        self.assertEqual(lines[4], HINT + shlex.quote(path) + " and set the secret again")
+        self.assertEqual(len(lines), 5)
         self.assertNotIn("BLOB-NEVER-PRINTED", out)
+
+    def test_scoped_endpoints_build_a_real_token_request_offline(self):
+        before = list(sgl.endpoints.CHARMHUB.valid_package_types)
+        request = sgl.ENDPOINTS.get_token_request(
+            permissions=sgl.PERMISSIONS, description=sgl.DESCRIPTION, ttl=sgl.TTL_SECONDS, packages=sgl.PACKAGES
+        )
+        self.assertEqual(request["packages"], [{"type": "snap", "name": "zwave-js-ui"}])
+        # The helper widens a copy, never craft-store's own CHARMHUB.
+        self.assertEqual(list(sgl.endpoints.CHARMHUB.valid_package_types), before)
+        self.assertNotIn("snap", sgl.endpoints.CHARMHUB.valid_package_types)
+        self.assertEqual(sgl.ENDPOINTS.whoami, sgl.endpoints.CHARMHUB.whoami)
+        self.assertEqual(sgl.ENDPOINTS.tokens, sgl.endpoints.CHARMHUB.tokens)
 
     def test_printed_command_quotes_a_path_with_spaces(self):
         with tempfile.TemporaryDirectory() as d:
@@ -147,8 +161,12 @@ class LoginHelperTest(unittest.TestCase):
         self.assertIn(path, err)
 
     def test_usage(self):
+        class NoRealLogin:
+            def __init__(self, *args, **kwargs):
+                raise AssertionError("real login attempted")
+
         out = io.StringIO()
-        with contextlib.redirect_stderr(out):
+        with mock.patch.object(sgl, "StoreClient", NoRealLogin), contextlib.redirect_stderr(out):
             self.assertEqual(sgl.main(["store-gateway-login.py"]), 2)
         self.assertIn("usage:", out.getvalue())
 

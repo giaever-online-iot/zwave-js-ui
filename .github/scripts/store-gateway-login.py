@@ -20,9 +20,11 @@ is opened before the login, so an unwritable path fails before you tap the link.
 The credential is scoped to the zwave-js-ui snap (W-4 D11): a leaked copy can manage only this
 package. `--unscoped` mints the form verified against the live gateway on 2026-10-25 (same
 permissions, no package scope): the fallback if the gateway refuses the scoped one for track
-creation (an ensure-track that fails with 401/403 after a rotation).
+creation: if ensure-track fails with 401/403 after a rotation, re-mint with
+`store-gateway-login.py --unscoped <out-file>` and set the secret again.
 """
 
+import dataclasses
 import os
 import shlex
 import sys
@@ -34,6 +36,11 @@ STORAGE = "https://storage.snapcraftcontent.com"
 PERMISSIONS = [attenuations.PACKAGE_MANAGE, attenuations.PACKAGE_VIEW]
 DESCRIPTION = "zwave-js-ui CI: create version tracks"
 TTL_SECONDS = 365 * 24 * 3600
+# craft-store's CHARMHUB endpoints accept only charm/bundle package types and refuse "snap" locally,
+# before any request (W-4 decision 5). Widen a copy: same URLs, CHARMHUB itself untouched.
+ENDPOINTS = dataclasses.replace(
+    endpoints.CHARMHUB, valid_package_types=[*endpoints.CHARMHUB.valid_package_types, "snap"]
+)
 PACKAGES = [endpoints.Package(package_name="zwave-js-ui", package_type="snap")]
 SECRET = "SNAPCRAFT_GATEWAY_CREDENTIALS"
 REPO = "giaever-online-iot/zwave-js-ui"
@@ -44,7 +51,7 @@ def login(unscoped: bool = False) -> str:
     client = StoreClient(
         base_url=GATEWAY,
         storage_base_url=STORAGE,
-        endpoints=endpoints.CHARMHUB,
+        endpoints=ENDPOINTS,
         application_name="zwave-js-ui-ci",
         user_agent="zwave-js-ui-ci/1.0",
         ephemeral=True,  # nothing goes to the system keyring
@@ -86,6 +93,11 @@ def main(argv: list[str]) -> int:
     print(f"Credential written to {path} (0600; valid 365 days). Set the repo secret with:")
     print(f"  gh secret set {SECRET} --repo {REPO} < {shlex.quote(path)}")
     print(f"Then delete the local copy: shred -u {shlex.quote(path)}")
+    if not unscoped:
+        print(
+            "If ensure-track later fails with 401/403 (the gateway refused the snap scope), re-mint with: "
+            f"store-gateway-login.py --unscoped {shlex.quote(path)} and set the secret again"
+        )
     return 0
 
 
