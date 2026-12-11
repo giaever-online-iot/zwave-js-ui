@@ -93,4 +93,7 @@ fi
 if [ "$(basename "${1}")" = "npm" ]; then
     cd "${SNAP}/lib/node_modules/zwave-js-ui" || exit 1
 fi
+# W-4 D3: files ZUI writes outside the data dirs (backup.dir may be removable media) hold
+# the same secrets as settings.json.
+umask 077
 exec "${@}"
