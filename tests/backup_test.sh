@@ -403,4 +403,27 @@ done
 assert_status "$?" 1 "K8: foreign owner -> backup exits 1"; assert_contains "$(cat "$(last_run_file)")" "failed" "K8: backup.last records failed"
 rm -rf "$SNAP_DATA/backups" "$STUBPY" "$DUPLOG"
 
+# D6: set-credential / unset-credential write backup.env atomically; status lists names only
+rm -f "$BE"
+printf '%s\n' 'pw with = and #' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1; assert_status "$?" 0 "W1: set via stdin"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=pw with = and #" "W1: line written literally"; assert_eq "$(stat -c %a "$BE")" "600" "W1: 0600"
+printf 'AKIA\n' | ( main set-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1
+printf 'NEWSENTINEL\n' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1
+assert_eq "$(cat "$BE")" $'AWS_ACCESS_KEY_ID=AKIA\nBACKEND_PASSWORD=NEWSENTINEL' "W2: replace keeps other lines"
+out="$(printf 'x\n' | ( main set-credential FTP_PASSWORD ) 2>&1)"; assert_status "$?" 1 "W3: FTP_PASSWORD refused"; assert_contains "$out" "Use BACKEND_PASSWORD" "W3: hint"
+out="$(printf 'x\n' | ( main set-credential EVIL ) 2>&1)"; assert_status "$?" 1 "W3: unknown name refused"; assert_contains "$out" "Allowed: BACKEND_PASSWORD" "W3: lists names"
+assert_not_contains "$out" "EVIL" "W3: the refused name is not echoed (it may be a misplaced password)"
+before="$(cat "$BE")"
+printf '\n' | ( main set-credential BACKEND_PASSWORD ) >/dev/null 2>&1; assert_status "$?" 1 "W4: empty value refused"
+( main set-credential BACKEND_PASSWORD ) </dev/null >/dev/null 2>&1; assert_status "$?" 1 "W4: closed stdin refused"
+printf '\n' | backup_env_set BACKEND_PASSWORD; assert_status "$?" 1 "W4: the writer itself refuses an empty value (post-refresh calls it directly)"
+assert_eq "$(cat "$BE")" "$before" "W4: file unchanged after refusals"
+( main unset-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1; assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=NEWSENTINEL" "W5: unset removes one line"
+( main unset-credential AWS_ACCESS_KEY_ID ) >/dev/null 2>&1; assert_status "$?" 0 "W5: unset of an absent name -> rc 0"
+out="$(cmd_status 2>&1)"; assert_contains "$out" "BACKEND_PASSWORD" "W6: status lists the name"; assert_not_contains "$out" "NEWSENTINEL" "W6: never the value"
+( mv() { return 1; }; printf 'x\n' | backup_env_set AWS_ACCESS_KEY_ID ); assert_status "$?" 1 "W7: failed rename -> rc 1"
+assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=NEWSENTINEL" "W7: file unchanged after a failed rename"
+assert_eq "$(find "$SNAP_COMMON" -maxdepth 1 -name '.backup.env.*' | wc -l)" "0" "W7: no temp files left behind"
+rm -f "$BE"; assert_contains "$(cmd_status 2>&1)" "(none)" "W6: no file -> (none)"
+
 finish

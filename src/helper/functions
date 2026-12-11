@@ -233,3 +233,36 @@ function backup_cred_allowed {   # <NAME> -> rc 0 iff NAME is one of BACKUP_CRED
     case " ${BACKUP_CRED_NAMES} " in *" ${1} "*) return 0 ;; esac
     return 1
 }
+
+function _backup_env_rewrite {   # <NAME> <set|unset>; set reads the value as one line on stdin
+    local name="${1:-}" op="${2:-}" value="" f tmp
+    backup_cred_allowed "${name}" || return 1
+    if [ "${op}" = set ]; then
+        IFS= read -r value || [ -n "${value}" ] || return 1
+        [ -n "${value}" ] || return 1
+        case "${value}" in *$'\r'*) return 1 ;; esac
+    fi
+    f="$(backup_env_file)"
+    if [ "${op}" = unset ] && [ ! -e "${f}" ]; then return 0; fi
+    tmp="$(mktemp "${SNAP_COMMON}/.backup.env.XXXXXX" 2>/dev/null)" || return 1
+    # Subshell: its `exit 1` ends only the copy. printf is a builtin, so the value is in no argv.
+    if ( if [ -e "${f}" ]; then awk -v p="${name}=" 'index($0, p) != 1' "${f}" || exit 1; fi
+         if [ "${op}" = set ]; then printf '%s=%s\n' "${name}" "${value}"; fi ) > "${tmp}" 2>/dev/null \
+       && chmod 600 "${tmp}" && mv -f "${tmp}" "${f}"; then
+        return 0
+    fi
+    rm -f "${tmp}"
+    return 1
+}
+function backup_env_set   { _backup_env_rewrite "${1:-}" set; }
+function backup_env_unset { _backup_env_rewrite "${1:-}" unset; }
+
+function backup_env_names {   # the allowed names present in backup.env, space-separated, in file order
+    local f line out=""
+    f="$(backup_env_file)"
+    [ -r "${f}" ] || return 0
+    while IFS= read -r line || [ -n "${line}" ]; do
+        case "${line}" in *=*) backup_cred_allowed "${line%%=*}" && out="${out:+${out} }${line%%=*}" ;; esac
+    done < "${f}"
+    printf '%s' "${out}"
+}
