@@ -35,7 +35,7 @@ assert_contains "$ga" '"groupName":"GitHub Actions"' "D12: grouped actions rule"
 assert_not_contains "$ga" "automerge" "D12: actions stay manual"
 # D13: gum pinned to a commit; every Renovate regex manager still matches snapcraft.yaml
 assert_eq "$(yq '.parts.gum.source-tag // "none"' "$Y")" "none" "D13: no source-tag"
-[[ "$(yq '.parts.gum.source-commit' "$Y")" =~ ^[0-9a-f]{40}$ ]]; assert_status "$?" 0 "D13: 40-hex source-commit"
+_rc=0; [[ "$(yq '.parts.gum.source-commit' "$Y")" =~ ^[0-9a-f]{40}$ ]] || _rc=1; assert_status "$_rc" 0 "D13: 40-hex source-commit"
 out="$(python3 -I - "$RJ" "$Y" <<'PY'
 import json, re, sys
 cfg = json.load(open(sys.argv[1])); text = open(sys.argv[2]).read()
