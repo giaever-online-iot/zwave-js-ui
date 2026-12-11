@@ -348,7 +348,7 @@ rm -rf "$t9c" "$t9d"
 # W-4 fix wave 4: the root path (sudo, the 03:00 timer) runs under umask 077, so what backup creates is private
 t9u="$(mktemp -d)"; t9ud="$(mktemp -d)"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "$SNAP_COMMON/dup.argv"\n' > "$t9u/dup.sh"; chmod +x "$t9u/dup.sh"
-( umask 022; ARCHIVE_DIR="$t9u/duplicity-cache"; SNAP_COMMON="$t9u" SNAP_DATA="$t9ud" DUP_PY="$t9u/dup.sh" SNAPCTL_backup_target='sftp://nas/zui' SNAPCTL_backup_encrypt=false main restore ) >/dev/null 2>&1
+( umask 022; export ARCHIVE_DIR="$t9u/duplicity-cache"; SNAP_COMMON="$t9u" SNAP_DATA="$t9ud" DUP_PY="$t9u/dup.sh" SNAPCTL_backup_target='sftp://nas/zui' SNAPCTL_backup_encrypt=false main restore ) >/dev/null 2>&1
 assert_status "$?" 0 "U1: restore under a 022 caller umask rc 0"
 ulast="$(awk '{print $NF}' "$t9u/dup.argv")"
 assert_eq "$(stat -c %a "$t9ud/restored" 2>&1)" "700" "U1: restored/ is created 700"
