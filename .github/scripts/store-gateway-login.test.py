@@ -42,6 +42,23 @@ def run_main(path, calls):
 
 
 class LoginHelperTest(unittest.TestCase):
+    def test_unscoped_flag_drops_packages(self):
+        calls = {}
+        with tempfile.TemporaryDirectory() as d:
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(sgl, "StoreClient", fake_client(calls)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = sgl.main(["store-gateway-login.py", "--unscoped", os.path.join(d, "g.creds")])
+        self.assertEqual(code, 0)
+        self.assertNotIn("packages", calls["login"])
+        self.assertEqual(calls["login"]["permissions"], ["package-manage", "package-view"])
+
+    def test_usage_names_the_flag(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(sgl.main(["store-gateway-login.py", "--bogus", "x"]), 2)
+            self.assertEqual(sgl.main(["store-gateway-login.py", "--unscopd"]), 2)  # a typo is not a file name
+        self.assertIn("usage: store-gateway-login.py [--unscoped] <out-file>", err.getvalue())
+
     def test_login_reproduces_verified_parameters_and_writes_0600(self):
         calls = {}
         with tempfile.TemporaryDirectory() as d:
@@ -67,6 +84,7 @@ class LoginHelperTest(unittest.TestCase):
                 "permissions": ["package-manage", "package-view"],
                 "description": "zwave-js-ui CI: create version tracks",
                 "ttl": 31536000,
+                "packages": [sgl.endpoints.Package(package_name="zwave-js-ui", package_type="snap")],
             },
         )
         lines = out.splitlines()
