@@ -111,6 +111,7 @@ so it could not be seen there.)
 ## Non-goals
 
 - Upstream changes (see D8).
+- Any other user-facing path change: only the doc glob in D12 is touched.
 - Old revision folders (`/var/snap/zwave-js-ui/<older>/`): the snap cannot write there.
 - The pre-`ef5c80e` log folder `$SNAP_DATA/logs/` (no longer written to; does not grow).
 - ZUI's own `z-ui_*` logs (pruned by ZUI's clean job).
@@ -150,8 +151,14 @@ Replace line 68 with: when `$SNAP_DATA`'s last component equals `$SNAP_REVISION`
 `ZWAVEJS_LOGS_DIR="$(dirname "$SNAP_DATA")/current/logs/zwavejs"`; otherwise keep
 `"${STORE_DIR}/logs/zwavejs"`. Same physical folder; only the spelling changes, so every
 path Z-Wave JS (and ZUI's logger, and the Zniffer) writes into an audit file reads
-`/var/snap/zwave-js-ui/current/…` and stays valid in every revision. The `logs` command keeps
-its own `$SNAP_DATA/logs/zwavejs` default (`src/bin/logs:74`): it reads the same folder.
+`/var/snap/zwave-js-ui/current/…` and stays valid in every revision.
+
+The `logs` command does not run through env-wrapper (its app has no `command-chain`, `snap/snapcraft.yaml:122-125`), so it
+never sees this variable and keeps its own default `$SNAP_DATA/logs/zwavejs`
+(`src/bin/logs:69-74`). That is the same folder. While the snap runs, `current` points at
+`$SNAP_DATA`'s revision, so `<parent>/current/logs/zwavejs` and `$SNAP_DATA/logs/zwavejs` are
+two names for one directory. The `logs` command needs no change. The plan adds a test (E3)
+that shows both names resolve to the same directory (`realpath`).
 
 ### 2. Reset stale audit files (`post-refresh`)
 
@@ -185,6 +192,15 @@ A second function, called right after step 2. For each prefix with its settings:
   `.gz`, whose mtime is more than `retention × 24 h` old. mtime, not the date in the name:
   a day's file is last written at the end of that day, so this is never stricter than
   Z-Wave JS (which counts from the file's creation).
+- **A `.gz` file's mtime is never earlier than the day it covers.** winston-daily-rotate-file
+  writes the `.gz` as a new file when it rotates, at local midnight after the day ends or later
+  (`daily-rotate-file.js:128-160`: on `rotate` it streams the old file through `zlib.createGzip()` into a new `fs.createWriteStream(oldFile + ".gz")` and sets no utimes). So the mtime is
+  the time of the rotation, not the log's first line. The cabin Pi shows both cases:
+  `zwavejs_2026-12-14.log.gz` has mtime 2026-12-14 23:00 UTC (local midnight), and
+  `zwavejs_2026-11-24.log.gz` has 2026-11-30 20:03 (gzipped at the next rotation after a gap).
+  An uncompressed `.log` left by a restart has its last-write time. In every case, mtime is at
+  least the end of the dated day, so `mtime older than N days` keeps every file Z-Wave JS would
+  keep.
 - Log one summary line per prefix: how many files were deleted and the retention used.
 
 Runs on every refresh (no marker): with step 1 in place it usually finds nothing, and when it
@@ -248,12 +264,21 @@ so nothing races the library for the audit file: snapd queues `stop-snap-service
   other revisions; their copies age out with them.
 - **D10 — ZUI's own logs are left to ZUI's clean job**, but its stale `zui-logs.audit.json`
   is dropped too, so its file-stream-rotator stops writing to a dead path.
-- **D11 — The pile is deleted automatically at the refresh that brings the fix.** *Pending
-  Joachim's answer on the item (Q&A).* Recommended: yes, for every user, as their own
+- **D11 — The pile is deleted automatically at the refresh that brings the fix.** *Still
+  pending: Joachim has not answered Q1 on the item yet. This decision is settled from his
+  answer before the plan, and no plan step may assume either answer until then.* Recommended: yes, for every user, as their own
   retention setting says; the alternative is to fix future pruning only and leave the pile for
   users to delete by hand. On the cabin Pi this deletes the 21 files (23 MB, 2026-08-30 to
   2026-12-07) that include the Heatit debug days W-10 read, so anything still wanted from
   them should be copied off before the refresh reaches the Pi.
+  If he picks option 2, step 3 runs only for files whose name date is on or after the day of
+  the refresh that brings the fix (it still bounds new logs), and the README gets one line
+  saying how to delete the old pile by hand.
+- **D12 — The doc glob is fixed in this wish.** `README.md:127` and `CLAUDE.md:53` give
+  `sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'`. Since `ef5c80e` the logs live in
+  `current/logs/zwavejs/`, so that glob matches nothing. Both become
+  `sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/logs/zwavejs/*_current.log'`. This is the
+  same folder this wish works on, and a one-line doc change is cheaper than a separate wish.
 
 ## Tests
 
@@ -279,7 +304,9 @@ New `post-refresh` cases (`SNAP_DATA="$T/1144"`, logs in `$T/1144/logs/zwavejs`)
 
 New `tests/env_wrapper_test.sh` cases: **E1** `SNAP_DATA=<tmp>/1144`, `SNAP_REVISION=1144`,
 `<tmp>/current → 1144` → `ZWAVEJS_LOGS_DIR=<tmp>/current/logs/zwavejs`; **E2** no `current`,
-or a revision mismatch → `$SNAP_DATA/logs/zwavejs` as today.
+or a revision mismatch → `$SNAP_DATA/logs/zwavejs` as today; **E3** in the E1 layout,
+`realpath` of the exported `ZWAVEJS_LOGS_DIR` equals `realpath "$SNAP_DATA/logs/zwavejs"`
+(the `logs` command reads the same folder).
 
 Mutation checks: removing the drop makes L1 fail; widening the name pattern or dropping the
 `logToFile` gate makes L3/L5 fail; reverting env-wrapper line 68 makes E1 fail.
@@ -288,7 +315,7 @@ Mutation checks: removing the drop makes L1 fail; widening the name pattern or d
 
 - **S1** Agent: on the branch, `tests/hooks_test.sh` and `tests/env_wrapper_test.sh` pass
   with the new cases, the whole `tests/` suite passes, and each mutation above turns its test
-  red.
+  red. `README.md` and `CLAUDE.md` give the `current/logs/zwavejs/*_current.log` glob (D12).
 - **S2** Agent: after the cabin Pi refreshes to a revision with the fix (read-only, `sudo -n`):
   the journal holds the `post-refresh` lines (stale audit dropped, N files pruned at 7 days);
   `current/logs/zwavejs/` holds no dated `zwavejs_` file with mtime older than 7 days; nothing
