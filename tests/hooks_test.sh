@@ -188,4 +188,122 @@ SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E2: the configure that fo
 reset_state "${VALID[@]}" 'backup.target=sftp://u@127.0.0.1/x'; snapctl unset backup.target
 assert_eq "$(snapctl get -d backup)" '{"backup":{}}' "D8E3: unset leaves the emptied group"
 SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E3: configure after snap unset backup.target exits 0"
+# W-15: post-refresh drops stale rotate-library audit files and prunes dated driver logs.
+# SNAP_DATA is revision-shaped ($T/1144), its parent $T plays /var/snap/zwave-js-ui.
+R="$T/1144"; LG="$R/logs/zwavejs"
+w15_reset() {   # $1 settings.json text (default: file logging on, nothing else set)
+    chmod -R u+w "$R" 2>/dev/null; rm -rf "$R"; mkdir -p "$LG"; reset_state "${VALID[@]}"
+    local s='{"zwave":{"logToFile":true}}'; [ $# -eq 0 ] || s="$1"; printf '%s' "$s" > "$R/settings.json"; }
+w15_hook() { SNAP_DATA="$R" run_hook post-refresh; }
+day()   { date -d "@$(( $(date +%s) - $1 * 86400 ))" +%F; }                      # $1 days ago -> YYYY-MM-DD
+aged()  { touch -d "@$(( $(date +%s) - $2 ))" "$LG/$1"; }                      # $1 name, $2 age in seconds (creates it)
+agedd() { aged "$1" $(( $2 * 86400 )); }                                        # $1 name, $2 age in days
+gone()  { _rc=0; [ ! -e "$LG/$1" ] || _rc=1; assert_status "$_rc" 0 "$2"; }
+kept()  { _rc=0; [ -e "$LG/$1" ] || _rc=1; assert_status "$_rc" 0 "$2"; }
+audit() { printf '{"keep":{"days":true,"amount":7},"auditLog":"%s/logs/zwavejs/%s","files":[{"date":1788078498057,"name":"%s/logs/zwavejs/zwavejs_2026-08-30.log","hash":"e1a032b9"}],"hashType":"sha256"}' "$1" "$2" "$1" > "$LG/$2"; }
+
+w15_reset; for f in zwavejs_logrotate.json zniffer_logrotate.json zui-logs.audit.json; do audit "$T/959" "$f"; done
+w15_hook; assert_status "$?" 0 "L1: stale audit files -> rc 0"
+for f in zwavejs_logrotate.json zniffer_logrotate.json zui-logs.audit.json; do
+    gone "$f" "L1: stale $f dropped"
+    assert_contains "$(cat "$LOGGER_LOG")" "Dropped stale log audit file $LG/$f" "L1: drop of $f logged"
+done
+assert_not_contains "$(cat "$LOGGER_LOG")" "e1a032b9" "L1: the audit content is never logged"
+w15_reset; audit "$T/current" zwavejs_logrotate.json; cp "$LG/zwavejs_logrotate.json" "$T/ref-audit.json"
+w15_hook; cmp -s "$LG/zwavejs_logrotate.json" "$T/ref-audit.json"; assert_status "$?" 0 "L2: an audit naming current/ is left byte-identical"
+w15_reset; audit "$T/current" zwavejs_logrotate.json; sed -i "s#\"name\":\"$T/current/#\"name\":\"$T/x959/#" "$LG/zwavejs_logrotate.json"
+w15_hook; gone zwavejs_logrotate.json "L2b: current/ auditLog plus one old-revision entry -> dropped"
+w15_reset; D10="$(day 10)"; D2="$(day 2)"
+agedd "zwavejs_$D10.log.gz" 10; agedd "zwavejs_$D10.log" 10; agedd "zwavejs_$D2.log.gz" 2
+agedd "z-ui_$D10.log" 10; agedd notes.txt 10; agedd "zwavejs_$D10.log.1" 10
+agedd zwavejs_latest.log.gz 10; agedd zwavejs_2026-12.log.gz 10
+touch -d "@$(( $(date +%s) + 86400 ))" "$LG/zwavejs_$(day -1).log"
+ln -s "zwavejs_$D2.log.gz" "$LG/zwavejs_current.log"; touch -h -d "@$(( $(date +%s) - 864000 ))" "$LG/zwavejs_current.log"
+w15_hook; assert_status "$?" 0 "L3: prune -> rc 0"
+gone "zwavejs_$D10.log.gz" "L3: 10-day-old .log.gz deleted"; gone "zwavejs_$D10.log" "L3: 10-day-old .log deleted"
+kept "zwavejs_$D2.log.gz" "L3: 2-day-old file kept"; kept zwavejs_current.log "L3: the _current.log symlink kept"
+kept "z-ui_$D10.log" "L3: ZUI's own log kept"; kept notes.txt "L3: unrelated file kept"; kept "zwavejs_$D10.log.1" "L3: other suffix kept"
+kept zwavejs_latest.log.gz "L3b: no date in the name -> kept"; kept zwavejs_2026-12.log.gz "L3b: partial date -> kept"
+kept "zwavejs_$(day -1).log" "L3c: future mtime -> kept"
+assert_contains "$(cat "$LOGGER_LOG")" "Pruned 2 zwavejs log file(s) older than 7 day(s)" "L3: summary line"
+
+w15_reset '{"zwave":{"logToFile":true,"maxFiles":3}}'; agedd "zwavejs_$(day 5).log.gz" 5; agedd "zwavejs_$D2.log.gz" 2
+w15_hook; gone "zwavejs_$(day 5).log.gz" "L4: maxFiles 3 -> 5-day-old file deleted"; kept "zwavejs_$D2.log.gz" "L4: maxFiles 3 -> 2-day-old file kept"
+for mf in 0 400 '"abc"'; do
+    w15_reset "{\"zwave\":{\"logToFile\":true,\"maxFiles\":$mf}}"; agedd "zwavejs_$(day 5).log.gz" 5; agedd "zwavejs_$(day 8).log.gz" 8
+    w15_hook; kept "zwavejs_$(day 5).log.gz" "L4: maxFiles $mf -> 7 (5-day-old kept)"; gone "zwavejs_$(day 8).log.gz" "L4: maxFiles $mf -> 7 (8-day-old deleted)"
+done
+
+for s in '{"zwave":{"logToFile":false}}' '{"zwave":{}}'; do
+    w15_reset "$s"; agedd "zwavejs_$D10.log.gz" 10
+    w15_hook; kept "zwavejs_$D10.log.gz" "L5: $s -> nothing deleted"
+done
+
+w15_reset '{"zwave":{"logToFile":false},"zniffer":{"enabled":true,"logToFile":true,"maxFiles":2}}'
+agedd "zniffer_$(day 4).log.gz" 4; agedd "zwavejs_$D10.log.gz" 10
+w15_hook; gone "zniffer_$(day 4).log.gz" "L6: zniffer follows .zniffer.maxFiles"; kept "zwavejs_$D10.log.gz" "L6: zwavejs follows .zwave.logToFile"
+assert_contains "$(cat "$LOGGER_LOG")" "Pruned 1 zniffer log file(s) older than 2 day(s)" "L6: zniffer summary"
+
+w15_reset; rm -rf "$R/logs"; w15_hook; assert_status "$?" 0 "L7: no logs folder -> rc 0"
+w15_reset; rm -f "$R/settings.json"; agedd "zwavejs_$D10.log.gz" 10
+w15_hook; assert_status "$?" 0 "L7: no settings.json -> rc 0"; kept "zwavejs_$D10.log.gz" "L7: no settings.json -> nothing deleted"
+for s in '{"zwave":"x"}' 'not json{'; do
+    w15_reset "$s"; agedd "zwavejs_$D10.log.gz" 10
+    w15_hook; assert_status "$?" 0 "L7: $s -> rc 0"; kept "zwavejs_$D10.log.gz" "L7: $s -> nothing deleted"
+done
+assert_contains "$(cat "$LOGGER_LOG")" "Could not read the zwave log settings; skipping the zwavejs logs." "L7: unparseable settings.json logged"
+
+w15_reset '{"zwave":{"logToFile":true,"networkKey":"SENTINEL-W15"},"mqtt":{"password":"SENTINEL-W15"}}'
+audit "$T/959" zwavejs_logrotate.json; agedd "zwavejs_$D10.log.gz" 10; w15_hook
+assert_not_contains "$(cat "$LOGGER_LOG" "$T/stdout" "$T/stderr")" "SENTINEL-W15" "L8: no settings.json value reaches the log"
+
+if [ "$(id -u)" -eq 0 ]; then echo "SKIP: L9 needs a non-root run (chmod 555 does not stop root)"; else
+w15_reset; agedd "zwavejs_$D10.log.gz" 10; mkdir -p "$R/.ext-config/devices"; : > "$R/.ext-config/devices/index.json"; chmod 555 "$LG"
+w15_hook; assert_status "$?" 0 "L9: failed delete -> rc 0"; chmod 755 "$LG"
+kept "zwavejs_$D10.log.gz" "L9: the file is still there"
+assert_contains "$(cat "$LOGGER_LOG")" "Could not delete 1 zwavejs log file(s) older than 7 day(s)" "L9: failure logged"
+_rc=0; [ ! -e "$R/.ext-config/devices/index.json" ] || _rc=1; assert_status "$_rc" 0 "L9: the next step still runs"
+fi
+
+# L14: the functions themselves return 0 (post-refresh's own exit code is its last rm, so L1-L13 would not see a return 1)
+w15_fn() { ( export DAEMONIZED=1; source "$ROOT/src/helper/functions"; SNAP_DATA="$R" "$1" ); }
+if [ "$(id -u)" -eq 0 ]; then echo "SKIP: L14 audit needs a non-root run (chmod 555 does not stop root)"; else
+w15_reset; audit "$T/959" zwavejs_logrotate.json; chmod 555 "$LG"
+w15_fn drop_stale_log_audits; assert_status "$?" 0 "L14: drop_stale_log_audits -> rc 0 when the audit file cannot be removed"; chmod 755 "$LG"
+fi
+if [ "$(id -u)" -eq 0 ]; then echo "SKIP: L14 prune needs a non-root run (chmod 555 does not stop root)"; else
+w15_reset; agedd "zwavejs_$D10.log.gz" 10; chmod 555 "$LG"
+w15_fn prune_driver_logs; assert_status "$?" 0 "L14: prune_driver_logs -> rc 0 on a failed delete"; chmod 755 "$LG"
+fi
+w15_reset; rm -f "$R/settings.json"; agedd "zwavejs_$D10.log.gz" 10
+w15_fn prune_driver_logs; assert_status "$?" 0 "L14: prune_driver_logs -> rc 0 with no settings.json"
+w15_reset 'not json{'; agedd "zwavejs_$D10.log.gz" 10
+w15_fn prune_driver_logs; assert_status "$?" 0 "L14: prune_driver_logs -> rc 0 with unparseable settings.json"
+w15_reset; rm -rf "$R/logs"
+w15_fn drop_stale_log_audits; assert_status "$?" 0 "L14: drop_stale_log_audits -> rc 0 with no logs folder"
+w15_fn prune_driver_logs; assert_status "$?" 0 "L14: prune_driver_logs -> rc 0 with no logs folder"
+
+w15_reset '{"zwave":{"logToFile":true,"maxFiles":3}}'
+aged "zwavejs_$(day 3).log.gz" $(( 3 * 86400 - 3600 )); aged "zwavejs_$(day 4).log.gz" $(( 3 * 86400 + 3600 ))
+w15_hook; kept "zwavejs_$(day 3).log.gz" "L10: 3x24h-1h old -> kept"; gone "zwavejs_$(day 4).log.gz" "L10: 3x24h+1h old -> deleted"
+
+w15_reset; mkdir -p "$LG/old"; agedd "old/zwavejs_$D10.log.gz" 10
+w15_hook; kept "old/zwavejs_$D10.log.gz" "L11: a dated file in a subfolder survives (no recursion)"
+
+for s in '{"zwave":{"logEnabled":false,"logToFile":true}}' '{"zwave":{"logEnabled":null,"logToFile":true}}'; do
+    w15_reset "$s"; agedd "zwavejs_$D10.log.gz" 10; w15_hook; kept "zwavejs_$D10.log.gz" "L12: $s -> nothing deleted"
+done
+w15_reset '{"zwave":{"logEnabled":true,"logToFile":true}}'; agedd "zwavejs_$D10.log.gz" 10
+w15_hook; gone "zwavejs_$D10.log.gz" "L12: logEnabled true -> pruned"
+for s in '{"zniffer":{"enabled":false,"logToFile":true}}' '{"zniffer":{"logToFile":true}}' '{"zniffer":{"enabled":true,"logEnabled":false,"logToFile":true}}'; do
+    w15_reset "$s"; agedd "zniffer_$D10.log.gz" 10; w15_hook; kept "zniffer_$D10.log.gz" "L12: $s -> zniffer logs kept"
+done
+
+w15_reset '{"zwave":{"logToFile":true,"maxFiles":3.5}}'; agedd "zwavejs_$(day 4).log.gz" 4; agedd "zwavejs_$D2.log.gz" 2
+w15_hook; gone "zwavejs_$(day 4).log.gz" "L13: maxFiles 3.5 -> 3 days (4-day-old deleted)"; kept "zwavejs_$D2.log.gz" "L13: 3.5 -> 2-day-old kept"
+assert_contains "$(cat "$LOGGER_LOG")" "older than 3 day(s)" "L13: 3.5 logged as 3"
+for mf in '"5"' true 0.5 365.5; do
+    w15_reset "{\"zwave\":{\"logToFile\":true,\"maxFiles\":$mf}}"; w15_hook
+    assert_contains "$(cat "$LOGGER_LOG")" "Pruned 0 zwavejs log file(s) older than 7 day(s)" "L13: maxFiles $mf -> 7"
+done
 finish

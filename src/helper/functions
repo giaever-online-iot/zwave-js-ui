@@ -130,6 +130,70 @@ function test_device_priority_dir {
     return 0
 }
 
+# W-15: file-stream-rotator 0.6.1 saves its audit file to the absolute path stored inside it
+# and deletes by the absolute names it stored. After a refresh those name the old revision
+# folder, so nothing is ever pruned. Drop such a file; Z-Wave JS writes a fresh one at start.
+function drop_stale_log_audits {
+    local dir="${SNAP_DATA}/logs/zwavejs" parent f
+    [ -d "${dir}" ] || return 0
+    # ERE-escape the parent path, as test_device_priority_dir does ('#' left out: grep warns on '\#')
+    parent=$(dirname "${SNAP_DATA}" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+    for f in zwavejs_logrotate.json zniffer_logrotate.json zui-logs.audit.json; do
+        [ -f "${dir}/${f}" ] && [ ! -L "${dir}/${f}" ] || continue
+        grep -qE "${parent}/x?[0-9]+/" "${dir}/${f}" 2>/dev/null || continue
+        if rm -f -- "${dir}/${f}" 2>/dev/null; then
+            lprint "Dropped stale log audit file ${dir}/${f} (it named an old revision folder)"
+        else
+            lprint "Could not drop stale log audit file ${dir}/${f}"
+        fi
+    done
+    return 0
+}
+
+# W-15 D7/D13: "<on>\t<max>" for one logger's settings key (zwave | zniffer). <on> is true only
+# when Z-Wave JS has a file transport (logEnabled missing or true, logToFile true, and for the
+# Zniffer enabled true); <max> is maxFiles when it is a number from 1 to 365, else empty (= 7).
+function log_prune_settings {   # $1 settings.json, $2 key
+    K="${2}" yq -p=json -o=tsv '
+        (.[strenv(K)] // {}) as $z
+        | [ ((($z | has("logEnabled") | not) or $z.logEnabled == true)
+             and $z.logToFile == true
+             and (strenv(K) != "zniffer" or $z.enabled == true)),
+            ($z.maxFiles | select(tag == "!!int" or tag == "!!float") | select(. >= 1 and . <= 365)) ]' \
+        "${1}" 2>/dev/null
+}
+
+# W-15 D6/D11/D14: delete dated driver/Zniffer logs older than the configured retention, as
+# Z-Wave JS itself would. Top level of logs/zwavejs only; regular files only; age in minutes.
+function prune_driver_logs {
+    local dir="${SNAP_DATA}/logs/zwavejs" settings key prefix row on max days n fail f
+    [ -d "${dir}" ] || return 0
+    if ! settings=$(zui_settings_file "r"); then
+        lprint "No readable settings.json; skipping the driver-log prune."
+        return 0
+    fi
+    for key in zwave zniffer; do
+        prefix=zwavejs; [ "${key}" = zniffer ] && prefix=zniffer
+        if ! row=$(log_prune_settings "${settings}" "${key}"); then
+            lprint "Could not read the ${key} log settings; skipping the ${prefix} logs."
+            continue
+        fi
+        IFS=$'\t' read -r on max <<< "${row}"
+        [ "${on}" = true ] || continue
+        days=7; [ -n "${max}" ] && days="${max%%.*}"
+        n=0; fail=0
+        while IFS= read -r -d '' f; do
+            if rm -f -- "${f}" 2>/dev/null; then n=$((n + 1)); else fail=$((fail + 1)); fi
+        done < <(find -P "${dir}" -maxdepth 1 -type f \
+                    \( -name "${prefix}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log" \
+                    -o -name "${prefix}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log.gz" \) \
+                    -mmin +$((days * 1440)) -print0 2>/dev/null)
+        lprint "Pruned ${n} ${prefix} log file(s) older than ${days} day(s)"
+        [ "${fail}" -eq 0 ] || lprint "Could not delete ${fail} ${prefix} log file(s) older than ${days} day(s)"
+    done
+    return 0
+}
+
 function test_default_config {
     testnset_config "server.host" "0.0.0.0"
     testnset_config "server.port" 8091

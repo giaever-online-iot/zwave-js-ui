@@ -66,9 +66,10 @@ read_log_setting() {           # $1 settings file, $2 yq path -> true|false|""
     esac
 }
 
-# Both ZUI and ZWJS write to one shared logs dir. The daemon's env-wrapper sets
-# ZWAVEJS_LOGS_DIR=$SNAP_DATA/logs/zwavejs; the logs command does NOT run through
-# env-wrapper, so it falls back to that same path and also searches the parent
+# Both ZUI and ZWJS write to one shared logs dir. The daemon's env-wrapper spells
+# that folder /var/snap/zwave-js-ui/current/logs/zwavejs (W-15: through the current
+# symlink); the logs command does NOT run through env-wrapper, so it falls back to
+# the same folder named through $SNAP_DATA, and also searches the parent
 # $SNAP_DATA/logs for tolerance. Filenames confirmed upstream:
 #   ZUI -> z-ui_current.log / z-ui_*.log     ZWJS -> zwavejs_current.log / zwavejs_*.log
 logs_dir() { echo "${ZWAVEJS_LOGS_DIR:-$SNAP_DATA/logs/zwavejs}"; }
