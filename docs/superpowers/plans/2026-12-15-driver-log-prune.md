@@ -214,17 +214,35 @@ w15_hook; gone zwavejs_logrotate.json "L2b: current/ auditLog plus one old-revis
   Expected: FAIL lines for `L1: stale … dropped`, `L1: drop of … logged` (six) and `L2b`.
   L2 and `L1: … rc 0` pass.
 
-- [ ] **Step 3: Implement `drop_stale_log_audits` in `src/helper/functions`.** For each of the
-  three names in `$SNAP_DATA/logs/zwavejs`: skip it unless it is a regular file and not a
-  symlink. If `grep -qE "${parent}/x?[0-9]+/"` matches it, delete it with
-  `if rm -f -- "${dir}/${f}" 2>/dev/null; then` (mutation M1 matches this line) and log the
-  line from Interfaces. A missing folder returns 0 at once. Build `parent` with the escape
-  `test_device_priority_dir` uses, minus `#`:
-  `parent=$(dirname "${SNAP_DATA}" | sed 's/[][\.*^$+?(){}|]/\\&/g')`. GNU grep ≥ 3.8 warns
-  «stray \ before #», and the `#` escape exists only for sed's `#` delimiter. Never log the
-  file's content. End with `return 0`. Above the function, add a comment of 2–3 lines naming
-  W-15 and the file-stream-rotator 0.6.1 flaw. Add `drop_stale_log_audits` on its own line in
-  `src/hooks/post-refresh`, right after `test_device_priority_dir`.
+- [ ] **Step 3: Implement.** Insert this into `src/helper/functions`, just above
+  `function test_default_config {`. Mutation M1 (Task 5) matches the `rm` line exactly.
+
+```bash
+# W-15: file-stream-rotator 0.6.1 saves its audit file to the absolute path stored inside it
+# and deletes by the absolute names it stored. After a refresh those name the old revision
+# folder, so nothing is ever pruned. Drop such a file; Z-Wave JS writes a fresh one at start.
+function drop_stale_log_audits {
+    local dir="${SNAP_DATA}/logs/zwavejs" parent f
+    [ -d "${dir}" ] || return 0
+    # ERE-escape the parent path, as test_device_priority_dir does ('#' left out: grep warns on '\#')
+    parent=$(dirname "${SNAP_DATA}" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+    for f in zwavejs_logrotate.json zniffer_logrotate.json zui-logs.audit.json; do
+        [ -f "${dir}/${f}" ] && [ ! -L "${dir}/${f}" ] || continue
+        grep -qE "${parent}/x?[0-9]+/" "${dir}/${f}" 2>/dev/null || continue
+        if rm -f -- "${dir}/${f}" 2>/dev/null; then
+            lprint "Dropped stale log audit file ${dir}/${f} (it named an old revision folder)"
+        else
+            lprint "Could not drop stale log audit file ${dir}/${f}"
+        fi
+    done
+    return 0
+}
+```
+
+  The escape leaves out `#`, unlike `test_device_priority_dir`'s: GNU grep 3.8 and later warn
+  «stray \ before #», and that escape is there only for sed's `#` delimiter. The file's
+  content is never logged. In `src/hooks/post-refresh`, add `drop_stale_log_audits` on its own
+  line, right after `test_device_priority_dir`.
 
 - [ ] **Step 4: Run, see it pass.** `bash tests/hooks_test.sh` → `0 failed`.
 
@@ -344,8 +362,9 @@ done
   L10 (`+1h … deleted`), L12 (`logEnabled true -> pruned`) and L13. The «kept» and rc-0 cases
   pass already.
 
-- [ ] **Step 3: Implement both functions in `src/helper/functions`.** Mutations M2–M8
-  (Task 5) match lines in these bodies exactly, so keep these lines as written:
+- [ ] **Step 3: Implement both functions in `src/helper/functions`**, right after
+  `drop_stale_log_audits`. Mutations M2–M8 (Task 5) match lines in these bodies exactly, so
+  paste them as written. First `log_prune_settings`:
 
 ```bash
 # W-15 D7/D13: "<on>\t<max>" for one logger's settings key (zwave | zniffer). <on> is true only
@@ -362,30 +381,47 @@ function log_prune_settings {   # $1 settings.json, $2 key
 }
 ```
 
-  `prune_driver_logs`: return 0 if `$SNAP_DATA/logs/zwavejs` is missing. Get
-  `settings=$(zui_settings_file "r")`; on failure, log the «No readable settings.json» line
-  and return 0. For `key` in `zwave zniffer` (prefix `zwavejs`, `zniffer`): run
-  `row=$(log_prune_settings "${settings}" "${key}")`; on failure, log the «Could not read»
-  line and `continue`. Then `IFS=$'\t' read -r on max <<< "${row}"`; skip unless
-  `on = true`. Then `days=7; [ -n "${max}" ] && days="${max%%.*}"` (M8 matches the second
-  half). Delete with `rm -f --` in a `while IFS= read -r -d '' f` loop, counting successes and
-  failures, fed by:
+  Then `prune_driver_logs`, right below it:
 
 ```bash
+# W-15 D6/D11/D14: delete dated driver/Zniffer logs older than the configured retention, as
+# Z-Wave JS itself would. Top level of logs/zwavejs only; regular files only; age in minutes.
+function prune_driver_logs {
+    local dir="${SNAP_DATA}/logs/zwavejs" settings key prefix row on max days n fail f
+    [ -d "${dir}" ] || return 0
+    if ! settings=$(zui_settings_file "r"); then
+        lprint "No readable settings.json; skipping the driver-log prune."
+        return 0
+    fi
+    for key in zwave zniffer; do
+        prefix=zwavejs; [ "${key}" = zniffer ] && prefix=zniffer
+        if ! row=$(log_prune_settings "${settings}" "${key}"); then
+            lprint "Could not read the ${key} log settings; skipping the ${prefix} logs."
+            continue
+        fi
+        IFS=$'\t' read -r on max <<< "${row}"
+        [ "${on}" = true ] || continue
+        days=7; [ -n "${max}" ] && days="${max%%.*}"
+        n=0; fail=0
+        while IFS= read -r -d '' f; do
+            if rm -f -- "${f}" 2>/dev/null; then n=$((n + 1)); else fail=$((fail + 1)); fi
         done < <(find -P "${dir}" -maxdepth 1 -type f \
                     \( -name "${prefix}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log" \
                     -o -name "${prefix}_[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log.gz" \) \
                     -mmin +$((days * 1440)) -print0 2>/dev/null)
+        lprint "Pruned ${n} ${prefix} log file(s) older than ${days} day(s)"
+        [ "${fail}" -eq 0 ] || lprint "Could not delete ${fail} ${prefix} log file(s) older than ${days} day(s)"
+    done
+    return 0
+}
 ```
 
-  Log the summary line, and the failure line only when the failure count is above 0. End
-  with `return 0`. Name the variables `dir settings key prefix row on max days n fail f`,
-  all `local`. Add `prune_driver_logs` to `src/hooks/post-refresh` right after
+  In `src/hooks/post-refresh`, add `prune_driver_logs` on its own line, right after
   `drop_stale_log_audits`.
 
   Why `yq` reads everything in one call: one parse, and a malformed file fails the whole
   prefix (skip) rather than half of it. The `yq` probe (v4.49.2) showed:
-  `{"zwave":{"maxFiles":3.5,"logToFile":true}}` → `false	3.5`; `1e2` → tag `!!int`, value
+  `{"zwave":{"maxFiles":3.5,"logToFile":true}}` → `true\t3.5`; `1e2` → tag `!!int`, value
   `100`; invalid JSON → non-zero exit; `{"zwave":"x"}` → `false` (gate off, rc 0).
 
 - [ ] **Step 4: Run, see it pass.** `bash tests/hooks_test.sh` → `0 failed`. This file now
@@ -403,12 +439,13 @@ git commit -m "fix(post-refresh): W-15 prune dated driver/Zniffer logs to the co
 ### Task 4: Docs: the `tail -F` glob (D12) and the new hook steps — «claude»
 
 **Files:**
-- Modify: `README.md:127`, `CLAUDE.md:53`, `CLAUDE.md:84`, and the `env-wrapper` bullet in
-  CLAUDE.md's «Config translation layer»
+- Modify: `README.md:127` (two edits in that line), `CLAUDE.md:53`, `CLAUDE.md:84`, and the
+  `env-wrapper` bullet in CLAUDE.md's «Config translation layer»
 
 - [ ] **Step 1: Check the current state (red).**
   `grep -c "tail -F /var/snap/zwave-js-ui/current/logs/zwavejs/\*_current.log" README.md CLAUDE.md`
-  Expected: `README.md:0`, `CLAUDE.md:0`.
+  Expected: `README.md:0`, `CLAUDE.md:0`. Also `grep -c "older than the Z-Wave" README.md`
+  → `0`.
 
 - [ ] **Step 2: Edit.**
   - In `README.md:127` and `CLAUDE.md:53`, replace
@@ -416,6 +453,10 @@ git commit -m "fix(post-refresh): W-15 prune dated driver/Zniffer logs to the co
     `sudo sh -c 'tail -F /var/snap/zwave-js-ui/current/logs/zwavejs/*_current.log'`.
     Keep CLAUDE.md's trailing comment, and add to it: «`-F`: the `*_current.log` links move at
     local midnight».
+  - In `README.md:127`, right after the sentence that ends with that `tail -F` command, add
+    (D11): «Every refresh of the snap deletes Z-Wave JS driver and Zniffer logs in
+    `logs/zwavejs` that are older than the Z-Wave «max files» setting, in days (7 by default),
+    while that log is written to file; Z-Wave JS itself does the same at each midnight.»
   - In `CLAUDE.md:84` (`post-refresh`), after «runs `test_device_priority_dir` (…)», add:
     «runs `drop_stale_log_audits` (W-15: deletes a `zwavejs_logrotate.json`,
     `zniffer_logrotate.json` or `zui-logs.audit.json` in `logs/zwavejs` that names a revision
@@ -429,13 +470,14 @@ git commit -m "fix(post-refresh): W-15 prune dated driver/Zniffer logs to the co
     refresh».
 
 - [ ] **Step 3: Check (green).** Run the same grep. Expected: `README.md:1`, `CLAUDE.md:1`.
+  `grep -c "older than the Z-Wave" README.md` → `1`.
   `grep -n "tail -f /var/snap" README.md CLAUDE.md` prints nothing.
 
 - [ ] **Step 4: Commit.**
 
 ```bash
 git add README.md CLAUDE.md
-git commit -m "docs: W-15 tail -F the logs/zwavejs glob (D12); CLAUDE.md names the new post-refresh steps"
+git commit -m "docs: W-15 tail -F the logs/zwavejs glob (D12), README states the refresh prune (D11); CLAUDE.md names the new post-refresh steps"
 ```
 
 ---
@@ -450,7 +492,9 @@ git commit -m "docs: W-15 tail -F the logs/zwavejs glob (D12); CLAUDE.md names t
 
 - [ ] **Step 2: Shellcheck.**
   `shellcheck --severity=warning -x src/bin/* src/hooks/* src/helper/* tests/*.sh tests/lib/*.sh && echo SHELLCHECK-CLEAN`
-  Expected: `SHELLCHECK-CLEAN`.
+  Expected: `SHELLCHECK-CLEAN`. The laptop has shellcheck 0.9.0. CI's ubuntu-26.04 runner has
+  a newer one that flags more (it has flagged SC2319 once before). So the PR's `lint-test`
+  check is the real gate: if it flags a line this run passed, fix it on the branch.
 
 - [ ] **Step 3: Mutation checks.** Each mutation must turn its named case red. Save this as
   `$SCRATCH/w15-mutate.sh`, where `$SCRATCH` is the session scratchpad (never the repo), and
