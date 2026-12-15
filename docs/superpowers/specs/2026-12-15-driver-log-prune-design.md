@@ -277,7 +277,10 @@ so nothing races the library for the audit file: snapd queues `stop-snap-service
 - **D12 — The doc glob is fixed in this wish.** `README.md:127` and `CLAUDE.md:53` give
   `sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'`. Since `ef5c80e` the logs live in
   `current/logs/zwavejs/`, so that glob matches nothing. Both become
-  `sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/logs/zwavejs/*_current.log'`. This is the
+  `sudo sh -c 'tail -F /var/snap/zwave-js-ui/current/logs/zwavejs/*_current.log'`. Capital
+  `-F`: `*_current.log` are symlinks that the rotate library moves to the new day's file at
+  local midnight. `tail -f` keeps reading the file the link pointed to when it started, so it
+  goes silent after the first rotation. `tail -F` follows the name and reopens it. This is the
   same folder this wish works on, and a one-line doc change is cheaper than a separate wish.
 
 ## Tests
@@ -315,7 +318,7 @@ Mutation checks: removing the drop makes L1 fail; widening the name pattern or d
 
 - **S1** Agent: on the branch, `tests/hooks_test.sh` and `tests/env_wrapper_test.sh` pass
   with the new cases, the whole `tests/` suite passes, and each mutation above turns its test
-  red. `README.md` and `CLAUDE.md` give the `current/logs/zwavejs/*_current.log` glob (D12).
+  red. `README.md` and `CLAUDE.md` give `tail -F` on the `current/logs/zwavejs/*_current.log` glob (D12).
 - **S2** Agent: after the cabin Pi refreshes to a revision with the fix (read-only, `sudo -n`):
   the journal holds the `post-refresh` lines (stale audit dropped, N files pruned at 7 days);
   `current/logs/zwavejs/` holds no dated `zwavejs_` file with mtime older than 7 days; nothing
