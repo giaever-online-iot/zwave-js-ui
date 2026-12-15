@@ -265,6 +265,24 @@ assert_contains "$(cat "$LOGGER_LOG")" "Could not delete 1 zwavejs log file(s) o
 _rc=0; [ ! -e "$R/.ext-config/devices/index.json" ] || _rc=1; assert_status "$_rc" 0 "L9: the next step still runs"
 fi
 
+# L14: the functions themselves return 0 (post-refresh's own exit code is its last rm, so L1-L13 would not see a return 1)
+w15_fn() { ( export DAEMONIZED=1; source "$ROOT/src/helper/functions"; SNAP_DATA="$R" "$1" ); }
+if [ "$(id -u)" -eq 0 ]; then echo "SKIP: L14 audit needs a non-root run (chmod 555 does not stop root)"; else
+w15_reset; audit "$T/959" zwavejs_logrotate.json; chmod 555 "$LG"
+w15_fn drop_stale_log_audits; assert_status "$?" 0 "L14: drop_stale_log_audits -> rc 0 when the audit file cannot be removed"; chmod 755 "$LG"
+fi
+if [ "$(id -u)" -eq 0 ]; then echo "SKIP: L14 prune needs a non-root run (chmod 555 does not stop root)"; else
+w15_reset; agedd "zwavejs_$D10.log.gz" 10; chmod 555 "$LG"
+w15_fn prune_driver_logs; assert_status "$?" 0 "L14: prune_driver_logs -> rc 0 on a failed delete"; chmod 755 "$LG"
+fi
+w15_reset; rm -f "$R/settings.json"; agedd "zwavejs_$D10.log.gz" 10
+w15_fn prune_driver_logs; assert_status "$?" 0 "L14: prune_driver_logs -> rc 0 with no settings.json"
+w15_reset 'not json{'; agedd "zwavejs_$D10.log.gz" 10
+w15_fn prune_driver_logs; assert_status "$?" 0 "L14: prune_driver_logs -> rc 0 with unparseable settings.json"
+w15_reset; rm -rf "$R/logs"
+w15_fn drop_stale_log_audits; assert_status "$?" 0 "L14: drop_stale_log_audits -> rc 0 with no logs folder"
+w15_fn prune_driver_logs; assert_status "$?" 0 "L14: prune_driver_logs -> rc 0 with no logs folder"
+
 w15_reset '{"zwave":{"logToFile":true,"maxFiles":3}}'
 aged "zwavejs_$(day 3).log.gz" $(( 3 * 86400 - 3600 )); aged "zwavejs_$(day 4).log.gz" $(( 3 * 86400 + 3600 ))
 w15_hook; kept "zwavejs_$(day 3).log.gz" "L10: 3x24h-1h old -> kept"; gone "zwavejs_$(day 4).log.gz" "L10: 3x24h+1h old -> deleted"
