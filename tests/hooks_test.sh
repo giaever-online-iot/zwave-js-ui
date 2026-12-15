@@ -188,4 +188,29 @@ SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E2: the configure that fo
 reset_state "${VALID[@]}" 'backup.target=sftp://u@127.0.0.1/x'; snapctl unset backup.target
 assert_eq "$(snapctl get -d backup)" '{"backup":{}}' "D8E3: unset leaves the emptied group"
 SNAP="$FS" run_hook configure; assert_status "$?" 0 "D8E3: configure after snap unset backup.target exits 0"
+# W-15: post-refresh drops stale rotate-library audit files and prunes dated driver logs.
+# SNAP_DATA is revision-shaped ($T/1144), its parent $T plays /var/snap/zwave-js-ui.
+R="$T/1144"; LG="$R/logs/zwavejs"
+w15_reset() {   # $1 settings.json text (default: file logging on, nothing else set)
+    chmod -R u+w "$R" 2>/dev/null; rm -rf "$R"; mkdir -p "$LG"; reset_state "${VALID[@]}"
+    local s='{"zwave":{"logToFile":true}}'; [ $# -eq 0 ] || s="$1"; printf '%s' "$s" > "$R/settings.json"; }
+w15_hook() { SNAP_DATA="$R" run_hook post-refresh; }
+day()   { date -d "@$(( $(date +%s) - $1 * 86400 ))" +%F; }                      # $1 days ago -> YYYY-MM-DD
+aged()  { touch -d "@$(( $(date +%s) - $2 ))" "$LG/$1"; }                      # $1 name, $2 age in seconds (creates it)
+agedd() { aged "$1" $(( $2 * 86400 )); }                                        # $1 name, $2 age in days
+gone()  { _rc=0; [ ! -e "$LG/$1" ] || _rc=1; assert_status "$_rc" 0 "$2"; }
+kept()  { _rc=0; [ -e "$LG/$1" ] || _rc=1; assert_status "$_rc" 0 "$2"; }
+audit() { printf '{"keep":{"days":true,"amount":7},"auditLog":"%s/logs/zwavejs/%s","files":[{"date":1788078498057,"name":"%s/logs/zwavejs/zwavejs_2026-08-30.log","hash":"e1a032b9"}],"hashType":"sha256"}' "$1" "$2" "$1" > "$LG/$2"; }
+
+w15_reset; for f in zwavejs_logrotate.json zniffer_logrotate.json zui-logs.audit.json; do audit "$T/959" "$f"; done
+w15_hook; assert_status "$?" 0 "L1: stale audit files -> rc 0"
+for f in zwavejs_logrotate.json zniffer_logrotate.json zui-logs.audit.json; do
+    gone "$f" "L1: stale $f dropped"
+    assert_contains "$(cat "$LOGGER_LOG")" "Dropped stale log audit file $LG/$f" "L1: drop of $f logged"
+done
+assert_not_contains "$(cat "$LOGGER_LOG")" "e1a032b9" "L1: the audit content is never logged"
+w15_reset; audit "$T/current" zwavejs_logrotate.json; cp "$LG/zwavejs_logrotate.json" "$T/ref-audit.json"
+w15_hook; cmp -s "$LG/zwavejs_logrotate.json" "$T/ref-audit.json"; assert_status "$?" 0 "L2: an audit naming current/ is left byte-identical"
+w15_reset; audit "$T/current" zwavejs_logrotate.json; sed -i "s#\"name\":\"$T/current/#\"name\":\"$T/x959/#" "$LG/zwavejs_logrotate.json"
+w15_hook; gone zwavejs_logrotate.json "L2b: current/ auditLog plus one old-revision entry -> dropped"
 finish

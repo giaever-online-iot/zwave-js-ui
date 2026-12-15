@@ -130,6 +130,26 @@ function test_device_priority_dir {
     return 0
 }
 
+# W-15: file-stream-rotator 0.6.1 saves its audit file to the absolute path stored inside it
+# and deletes by the absolute names it stored. After a refresh those name the old revision
+# folder, so nothing is ever pruned. Drop such a file; Z-Wave JS writes a fresh one at start.
+function drop_stale_log_audits {
+    local dir="${SNAP_DATA}/logs/zwavejs" parent f
+    [ -d "${dir}" ] || return 0
+    # ERE-escape the parent path, as test_device_priority_dir does ('#' left out: grep warns on '\#')
+    parent=$(dirname "${SNAP_DATA}" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+    for f in zwavejs_logrotate.json zniffer_logrotate.json zui-logs.audit.json; do
+        [ -f "${dir}/${f}" ] && [ ! -L "${dir}/${f}" ] || continue
+        grep -qE "${parent}/x?[0-9]+/" "${dir}/${f}" 2>/dev/null || continue
+        if rm -f -- "${dir}/${f}" 2>/dev/null; then
+            lprint "Dropped stale log audit file ${dir}/${f} (it named an old revision folder)"
+        else
+            lprint "Could not drop stale log audit file ${dir}/${f}"
+        fi
+    done
+    return 0
+}
+
 function test_default_config {
     testnset_config "server.host" "0.0.0.0"
     testnset_config "server.port" 8091
