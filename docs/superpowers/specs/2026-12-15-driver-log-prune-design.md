@@ -9,7 +9,8 @@
   winston-daily-rotate-file 5.0.0 and file-stream-rotator 0.6.1 (zwave-js-ui's
   `package-lock.json`; 0.6.1 is also the newest 0.6.x on npm, and winston-daily-rotate-file
   5.0.0, its newest release, still depends on `^0.6.1`).
-- **Status:** spec. Nothing built.
+- **Status:** spec, approved by Joachim at 0cd6041; amended for the slot-4 review findings
+  (D3 and D7 amended, D13–D15 new). Nothing built.
 
 ## Intent
 
@@ -147,9 +148,10 @@ the stale file.
 ### 1. Log folder through `current` (`src/helper/env-wrapper`)
 
 Replace line 68 with: when `$SNAP_DATA`'s last component equals `$SNAP_REVISION` and
-`$(dirname "$SNAP_DATA")/current` exists, export
+`realpath -e "$(dirname "$SNAP_DATA")/current"` is non-empty and equals
+`realpath -e "$SNAP_DATA"`, export
 `ZWAVEJS_LOGS_DIR="$(dirname "$SNAP_DATA")/current/logs/zwavejs"`; otherwise keep
-`"${STORE_DIR}/logs/zwavejs"`. Same physical folder; only the spelling changes, so every
+`"${STORE_DIR}/logs/zwavejs"` (D3). Same physical folder; only the spelling changes, so every
 path Z-Wave JS (and ZUI's logger, and the Zniffer) writes into an audit file reads
 `/var/snap/zwave-js-ui/current/…` and stays valid in every revision.
 
@@ -175,21 +177,36 @@ paths is left alone, so the step is a no-op on every later refresh.
 
 A second function, called right after step 2. For each prefix with its settings:
 
-| Prefix | Enabled when | Retention |
+| Prefix | Enabled when (D7) | Retention |
 |---|---|---|
-| `zwavejs` | `.zwave.logToFile == true` | `.zwave.maxFiles` |
-| `zniffer` | `.zniffer.logToFile == true` | `.zniffer.maxFiles` |
+| `zwavejs` | `.zwave.logEnabled` missing or `true`, and `.zwave.logToFile == true` | `.zwave.maxFiles` |
+| `zniffer` | `.zniffer.enabled == true`, `.zniffer.logEnabled` missing or `true`, and `.zniffer.logToFile == true` | `.zniffer.maxFiles` |
 
-- Retention mirrors upstream exactly: an integer 1–365 is used; anything else (missing, `0`,
-  out of range, not a number) is 7, as `config.maxFiles || 7` plus Z-Wave JS's 1–365 check
-  give (`utils.ts buildLogConfig`, `node.ts:165-172`).
-- Read with `yq` from `settings.json` (`zui_settings_file r`); only those two keys are read,
-  and only the resulting number is logged. No readable `settings.json`, or the prefix's
-  `logToFile` not `true`: skip that prefix.
+- The gate mirrors when Z-Wave JS has a file transport at all: it creates one only when
+  `logConfig.enabled` and `logConfig.logToFile` are both on (`node.ts:254-266`,
+  `getInternalTransports`). ZUI passes `enabled: config.logEnabled` (`utils.ts:652`,
+  `ZnifferManager.ts:91`); an undefined `enabled` is dropped (`nonUndefinedLogConfigKeys`,
+  `log/shared.ts:146-154`, applied at `node.ts:138-142`) and the default `enabled: true`
+  stays, so a missing `logEnabled` means on. A present `logEnabled` that is not `true` (false,
+  null) counts as off: pruning less than upstream is always safe. The Zniffer builds no
+  driver, and so no transport, unless `zniffer.enabled` is set (`ZnifferManager.ts:82-85`).
+- Retention mirrors upstream exactly (D13): a JSON number `v` with `1 ≤ v ≤ 365` gives
+  `floor(v)` days; anything else (missing, `null`, `0`, a string, a boolean, `0.5`, `365.5`,
+  `400`, negative) gives 7. ZUI passes `config.maxFiles || 7` (`utils.ts:655`,
+  `ZnifferManager.ts:96`); Z-Wave JS drops any value that is not a number from 1 to 365,
+  non-integers included, and keeps its default 7 (`node.ts:165-172`); it hands
+  `"<v>d"` to winston-daily-rotate-file, and file-stream-rotator reads the leading digits
+  only (`/^(\d+)/`, `FileStreamRotator.js:213-243`): `3.5` keeps 3 days.
+- Read with `yq` from `settings.json` (`zui_settings_file r`); only the gate keys and
+  `maxFiles` of that prefix are read, and only the resulting number is logged. No readable
+  `settings.json`, an unparseable one, or the gate off: skip that prefix.
 - Delete, in `$SNAP_DATA/logs/zwavejs/` only (no recursion, no symlinks:
-  `find -P <dir> -maxdepth 1 -type f`), files named
-  `<prefix>_YYYY-MM-DD.log`, `<prefix>_YYYY-MM-DD.log.gz`, or with a `.N` size suffix before
-  `.gz`, whose mtime is more than `retention × 24 h` old. mtime, not the date in the name:
+  `find -P <dir> -maxdepth 1 -type f`), files named exactly
+  `<prefix>_YYYY-MM-DD.log` or `<prefix>_YYYY-MM-DD.log.gz` whose mtime is more than
+  `retention × 24 h` old, measured in minutes (`-mmin +$((retention*1440))`, D14). No
+  size-suffix form (`.log.N`, `.log.N.gz`) exists: Z-Wave JS sets no `maxSize`
+  (`node.ts:308-322`), so winston-daily-rotate-file passes no `size` and file-stream-rotator
+  never adds a count (`daily-rotate-file.js:86`). mtime, not the date in the name:
   a day's file is last written at the end of that day, so this is never stricter than
   Z-Wave JS (which counts from the file's creation).
 - **A `.gz` file's mtime is never earlier than the day it covers.** winston-daily-rotate-file
@@ -243,6 +260,11 @@ so nothing races the library for the audit file: snapd queues `stop-snap-service
 - **D3 — Use `current` only when `$SNAP_DATA` really is `<parent>/$SNAP_REVISION` and
   `<parent>/current` exists**; otherwise keep today's path. Keeps tests, `snap try` and any
   unusual layout working exactly as now.
+  *Amended (slot-4 review):* «exists» is not enough; `realpath -e <parent>/current` must be
+  non-empty and equal `realpath -e $SNAP_DATA`. Reason: if `current` ever pointed at another
+  revision (a half-done refresh, a hand-made link), the logs would be written into that
+  revision's folder, which strict confinement forbids and which is not the folder the hooks
+  prune. The check costs two `realpath` calls.
 - **D4 — Drop a stale audit file instead of rewriting it.** Rewriting would mean recomputing
   each entry's `sha256(name + "LOG_FILE" + date)`, i.e. depending on file-stream-rotator's
   internal format, which 1.0.0 already changed. Dropping is format-agnostic. Cost: entries for
@@ -258,6 +280,11 @@ so nothing races the library for the audit file: snapd queues `stop-snap-service
 - **D7 — Prune a prefix only while its `logToFile` is on.** Z-Wave JS prunes only while its
   file transport exists; a user who turned file logging off keeps what is there, and with
   logging off the folder does not grow.
+  *Amended (slot-4 review):* the gate is the whole condition under which the transport
+  exists: `logEnabled` (missing = on) and `logToFile`, plus `zniffer.enabled` for the Zniffer
+  (§3 gives the sources). Same reason: a user whose transport is off keeps what is there.
+  `zniffer.enabled` was not in the review finding; it follows from the same rule, since a
+  disabled Zniffer builds no logger at all.
 - **D8 — No upstream issue in this wish.** Filing one is an outward-facing act and does not
   change the snap fix; recorded as a follow-up for Joachim to decide.
 - **D9 — Only the current revision's folder is cleaned.** Strict confinement forbids writing
@@ -283,6 +310,20 @@ so nothing races the library for the audit file: snapd queues `stop-snap-service
   goes silent after the first rotation. `tail -F` follows the name and reopens it. This is the
   same folder this wish works on, and a one-line doc change is cheaper than a separate wish.
 
+- **D13 — Retention is `floor(maxFiles)` for a number from 1 to 365, else 7.** (Slot-4
+  review.) Z-Wave JS accepts any number in that range, non-integers included, and
+  file-stream-rotator keeps the integer part. The earlier rule («an integer 1–365, else 7»)
+  turned `3.5` into 7: never harmful, but not exact. Mirroring it exactly keeps the snap from
+  keeping logs Z-Wave JS itself would have deleted.
+- **D14 — Age is compared in minutes, not days.** (Slot-4 review.) `find -mtime +N` drops the
+  fraction of a day, so it matches only files at least `(N+1) × 24 h` old: a day laxer than
+  «more than N × 24 h». `-mmin +$((N*1440))` is precise to the minute. The tests pin both
+  edges (L10).
+- **D15 — Writing through `current` is proven under strict confinement before merge.**
+  (Slot-4 review.) Unit tests cannot show what AppArmor allows. Acceptance step S5 installs the
+  PR-channel build on a confined host with «log to file» on, before the PR merges. The host is
+  one the controller names; never the laptop, and never the cabin Pi without Joachim's go.
+
 ## Tests
 
 Following `tests/hooks_test.sh` (bash, `tests/lib/assert.sh`, `SNAP_DATA` under the
@@ -304,17 +345,32 @@ New `post-refresh` cases (`SNAP_DATA="$T/1144"`, logs in `$T/1144/logs/zwavejs`)
 - **L7** no logs folder, no `settings.json`, unparseable `settings.json` → rc 0.
 - **L8** a sentinel value elsewhere in `settings.json` never appears in the syslog capture.
 - **L9** a delete that fails (folder made read-only) → rc 0, logged, the next steps still run.
+- **L10** retention boundary (D14), `maxFiles: 3`: a file aged `3 × 24 h − 1 h` is kept, a
+  file aged `3 × 24 h + 1 h` is deleted. The second fails under `-mtime +3`.
+- **L11** no recursion: an old dated `zwavejs_<date>.log.gz` in a subfolder of
+  `logs/zwavejs` survives.
+- **L12** the `logEnabled` gate: `.zwave.logEnabled: false` with `logToFile: true` → nothing
+  deleted; `logEnabled` missing → pruned. `.zniffer.enabled: false` (or missing) → no
+  `zniffer_` file deleted.
+- **L13** retention values (D13): `maxFiles: 3.5` → 3 days; `"5"`, `true`, `0.5`, `365.5` → 7.
 
-New `tests/env_wrapper_test.sh` cases: **E1** `SNAP_DATA=<tmp>/1144`, `SNAP_REVISION=1144`,
-`<tmp>/current → 1144` → `ZWAVEJS_LOGS_DIR=<tmp>/current/logs/zwavejs`; **E2** no `current`,
-or a revision mismatch → `$SNAP_DATA/logs/zwavejs` as today; **E3** in the E1 layout,
-`realpath` of the exported `ZWAVEJS_LOGS_DIR` equals `realpath "$SNAP_DATA/logs/zwavejs"`
-(the `logs` command reads the same folder).
+New `tests/env_wrapper_test.sh` cases (labels `LD…`; `E0`–`E9` are taken). Each sets
+`STORE_DIR=$SNAP_DATA` (the daemon app's environment does; the test harness does not, and
+without it the fallback reads `/logs/zwavejs`): **LD1** `SNAP_DATA=<tmp>/1144`,
+`SNAP_REVISION=1144`, `<tmp>/current → 1144` → `ZWAVEJS_LOGS_DIR=<tmp>/current/logs/zwavejs`;
+**LD2** no `current` → `$SNAP_DATA/logs/zwavejs` as today; **LD3** `SNAP_REVISION` ≠ the last
+component of `SNAP_DATA` → today's path; **LD4** `current → 1138` (another revision) → today's
+path (D3 amendment); **LD5** in the LD1 layout, `realpath` of the exported `ZWAVEJS_LOGS_DIR`
+equals `realpath "$SNAP_DATA/logs/zwavejs"` (the `logs` command reads the same folder).
 
 Mutation checks: removing the drop makes L1 fail; widening the name pattern or dropping the
-`logToFile` gate makes L3/L5 fail; reverting env-wrapper line 68 makes E1 fail.
+`logToFile` gate makes L3/L5 fail; dropping the `logEnabled` gate makes L12 fail; `-mtime`
+in place of `-mmin` makes L10 fail; removing `-maxdepth 1` makes L11 fail; reverting
+env-wrapper line 68 makes LD1 fail; dropping the `realpath` comparison makes LD4 fail.
 
 ## Acceptance steps
+
+S1–S4 keep their numbers; S5 is new (D15) and runs **before merge**, after S1.
 
 - **S1** Agent: on the branch, `tests/hooks_test.sh` and `tests/env_wrapper_test.sh` pass
   with the new cases, the whole `tests/` suite passes, and each mutation above turns its test
@@ -330,6 +386,12 @@ Mutation checks: removing the drop makes L1 fail; widening the name pattern or d
 - **S4** Agent: eight or more days after S2, the oldest dated `zwavejs_` file in
   `current/logs/zwavejs/` is at most 8 days old, and `zwavejs_logrotate.json` still has a mtime
   from the last midnight (Z-Wave JS writes and prunes on its own).
+- **S5** Agent, before merge (D15): on a confined test host the controller names (not the
+  laptop, and not the cabin Pi without Joachim's go), install the PR channel build
+  (`v<MM>/edge/pr-<N>`), turn «log to file» on and start the daemon. Then:
+  `zwavejs_logrotate.json` in `current/logs/zwavejs/` names `/var/snap/zwave-js-ui/current/…`
+  paths and no revision path; `zwavejs_current.log` grows; the kernel log (`journalctl -k`)
+  shows no AppArmor `DENIED` for `zwave-js-ui` since the start.
 
 ## Left to the plan
 
