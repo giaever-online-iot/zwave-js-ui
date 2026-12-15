@@ -226,7 +226,9 @@ does find something it is exactly what Z-Wave JS would have deleted.
 ### Hook rules
 
 Both functions follow the `post-refresh` rule: log and carry on. Each always returns 0; a
-`yq` failure, a missing folder or a failed delete is logged with `lprint` and skipped.
+`yq` failure or a failed delete is logged with `lprint` and skipped. A missing `logs/zwavejs`
+is skipped silently: an install that never logged to file has none, so a line on every
+refresh would be noise.
 `DAEMONIZED=1` sends the lines to syslog. The daemon is stopped while `post-refresh` runs,
 so nothing races the library for the audit file: snapd queues `stop-snap-services`,
 `copy-snap-data`, `link-snap` (which moves `current`), then the `post-refresh` hook, then
