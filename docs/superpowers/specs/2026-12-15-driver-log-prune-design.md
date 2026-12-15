@@ -183,7 +183,7 @@ A second function, called right after step 2. For each prefix with its settings:
 | `zniffer` | `.zniffer.enabled == true`, `.zniffer.logEnabled` missing or `true`, and `.zniffer.logToFile == true` | `.zniffer.maxFiles` |
 
 - The gate mirrors when Z-Wave JS has a file transport at all: it creates one only when
-  `logConfig.enabled` and `logConfig.logToFile` are both on (`node.ts:254-266`,
+  `logConfig.enabled` and `logConfig.logToFile` are both on (`node.ts:253-266`,
   `getInternalTransports`). ZUI passes `enabled: config.logEnabled` (`utils.ts:652`,
   `ZnifferManager.ts:91`); an undefined `enabled` is dropped (`nonUndefinedLogConfigKeys`,
   `log/shared.ts:146-154`, applied at `node.ts:138-142`) and the default `enabled: true`
