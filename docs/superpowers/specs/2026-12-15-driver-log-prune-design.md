@@ -264,16 +264,15 @@ so nothing races the library for the audit file: snapd queues `stop-snap-service
   other revisions; their copies age out with them.
 - **D10 — ZUI's own logs are left to ZUI's clean job**, but its stale `zui-logs.audit.json`
   is dropped too, so its file-stream-rotator stops writing to a dead path.
-- **D11 — The pile is deleted automatically at the refresh that brings the fix.** *Still
-  pending: Joachim has not answered Q1 on the item yet. This decision is settled from his
-  answer before the plan, and no plan step may assume either answer until then.* Recommended: yes, for every user, as their own
-  retention setting says; the alternative is to fix future pruning only and leave the pile for
-  users to delete by hand. On the cabin Pi this deletes the 21 files (23 MB, 2026-08-30 to
-  2026-12-07) that include the Heatit debug days W-10 read, so anything still wanted from
-  them should be copied off before the refresh reaches the Pi.
-  If he picks option 2, step 3 runs only for files whose name date is on or after the day of
-  the refresh that brings the fix (it still bounds new logs), and the README gets one line
-  saying how to delete the old pile by hand.
+- **D11 — The pile is deleted automatically at the refresh that brings the fix, for every
+  user, down to their own retention setting.** Joachim's decision (W-15 Q1, answer 1,
+  decision 1 on the card). Step 3 therefore runs with no date floor: on the first fixed
+  refresh it removes every dated `zwavejs_`/`zniffer_` log older than the configured
+  retention. Reason: the retention setting is the user's own statement of what to keep, and
+  the pile exists only because of this bug. On the cabin Pi this deletes the 21 files (23 MB,
+  2026-08-30 to 2026-12-07) that include the Heatit debug days W-10 read. Anything still wanted
+  from them must be copied off before the refresh reaches the Pi (a note in the release
+  hand-off, not a step of the code).
 - **D12 — The doc glob is fixed in this wish.** `README.md:127` and `CLAUDE.md:53` give
   `sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'`. Since `ef5c80e` the logs live in
   `current/logs/zwavejs/`, so that glob matches nothing. Both become
