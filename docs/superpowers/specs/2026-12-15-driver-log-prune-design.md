@@ -265,14 +265,15 @@ so nothing races the library for the audit file: snapd queues `stop-snap-service
 - **D10 — ZUI's own logs are left to ZUI's clean job**, but its stale `zui-logs.audit.json`
   is dropped too, so its file-stream-rotator stops writing to a dead path.
 - **D11 — The pile is deleted automatically at the refresh that brings the fix, for every
-  user, down to their own retention setting.** Joachim's decision (W-15 Q1, answer 1,
-  decision 1 on the card). Step 3 therefore runs with no date floor: on the first fixed
-  refresh it removes every dated `zwavejs_`/`zniffer_` log older than the configured
-  retention. Reason: the retention setting is the user's own statement of what to keep, and
-  the pile exists only because of this bug. On the cabin Pi this deletes the 21 files (23 MB,
-  2026-08-30 to 2026-12-07) that include the Heatit debug days W-10 read. Anything still wanted
-  from them must be copied off before the refresh reaches the Pi (a note in the release
-  hand-off, not a step of the code).
+  user, down to their own retention setting.** Joachim's choice: W-15 Q1.a1, «1 Delete them
+  automatically at that refresh» (decision 1 on the card). Step 3 therefore runs with no date
+  floor: on the first fixed refresh it removes every dated `zwavejs_`/`zniffer_` log older than
+  the configured retention. Reason: the retention setting is the user's own statement of what
+  to keep, and the pile exists only because of this bug. On the cabin Pi this deletes the
+  21 files (23 MB, 2026-08-30 to 2026-12-07) that include the Heatit debug days W-10 read.
+  Those are already safe: the controller copied every cabin driver log (2026-08-30 to
+  2026-12-14) to the laptop, with matching checksums, into the W-10 worktree's `evidence/raw`.
+  Rejected alternative: fix only future pruning and leave the pile for users to delete by hand.
 - **D12 — The doc glob is fixed in this wish.** `README.md:127` and `CLAUDE.md:53` give
   `sudo sh -c 'tail -f /var/snap/zwave-js-ui/current/*.log'`. Since `ef5c80e` the logs live in
   `current/logs/zwavejs/`, so that glob matches nothing. Both become
