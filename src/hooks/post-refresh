@@ -15,6 +15,7 @@ migrate_session_secret
 migrate_cookie_secure
 test_device_priority_dir
 drop_stale_log_audits
+prune_driver_logs
 
 # Update references to the external config directory
 # Discussed with Al Calzone, lead dev of Zwavejs, can just be deleted and re-build
