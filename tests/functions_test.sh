@@ -14,8 +14,10 @@ export SNAP_NAME="zwave-js-ui"
 # `set` succeeds silently.
 snapctl() { case "$1" in get) return 1 ;; *) : ;; esac; }
 
+unset ZWAVE_JS_CONF
 # shellcheck source=/dev/null
 source "$ROOT/src/helper/functions"
+assert_eq "${ZWAVE_JS_CONF-unset}" "unset" "W-2 D2: functions exports no ZWAVE_JS_CONF (nothing reads it; its path never existed)"
 
 # --- testnset_config: hooks run DAEMONIZED, so its lprints land in syslog.
 # Secret values must be redacted there; everything else stays verbatim.
