@@ -1,6 +1,6 @@
 # Package audit, wave 3: KISS/DRY (W-2) — design
 
-Date: 2027-01-01. Status: draft for review. Wave 3 of 3 from the 2026-10-31 package audit
+Date: 2027-01-01. Status: draft for review, revised after the first spec review. Wave 3 of 3 from the 2026-10-31 package audit
 (wave 1: defects, #257; wave 2: UX, #260; security wave W-4, #277; W-15, #279).
 Baseline: `main` at d025b33. 11 suites, 993 tests, all green (run 2027-01-01, see Evidence).
 
@@ -18,8 +18,9 @@ again from today's code. Findings are numbered K1…; each says which known item
 ## Goals
 
 - No dead code in the hooks, `env-wrapper`, `functions` and `snapcraft.yaml`.
-- One rule each for: "HTTPS is on", "export this setting when it is set", "this backup
-  target holds a password", "hide the credentials of a target".
+- One rule each for: "HTTPS is on", "export this setting when it is set, remove it when
+  not", "this backup target holds a password", "hide the credentials of a target".
+- No command shows a backup target with its credentials, `help` (no sudo) included.
 - A refresh writes no routine lines to the journal and no AppArmor denial from a hook.
 - Every part of `env-wrapper`'s mapping is guarded by a test before it is rewritten.
 
@@ -61,13 +62,13 @@ again from today's code. Findings are numbered K1…; each says which known item
 | K1 | `src/hooks/pre-refresh:1-5`, `CLAUDE.md:83` | The hook only seeds defaults. `post-refresh` seeds the same keys in the new revision before the services start. | Delete the hook and its doc line. | None: see D1. | One hook less that can fail a refresh; 6 journal lines less per refresh. | B2d |
 | K2 | `src/helper/env-wrapper:100-105` | The `npm` branch never runs: the only two apps that use the wrapper run `…/.bin/zwave-js-ui` (`snapcraft.yaml:87,101`). Its `cd` target `$SNAP/lib/node_modules/zwave-js-ui` does not exist; the app is at `lib/node_modules/zui-snap/node_modules/zwave-js-ui`. | Delete the branch. | None. | 6 lines, one wrong path. | «npm branch», «stale module path» |
 | K3 | `src/helper/functions:3` | `ZWAVE_JS_CONF` is exported into every hook, command and the daemon. It points at the same wrong path. Nothing in this repo reads it, and a code search of the `zwave-js` GitHub organisation finds no reader. | Delete the line. | Low: an env var leaves the app's environment (D2). | One wrong path less. | new |
-| K4 | `src/helper/env-wrapper:11-66` | Three shapes for one job. `zwave_env` (7 keys), hand-written blocks for `mqtt.name` and `session.secret`, and `timezone`, which asks snapd twice (64–65). `SERVER_SSL` is exported to the app, which never reads it. | One helper `export_if_set <key> <VAR>` for the 10 keys that are exported only when set. `SERVER_SSL` becomes a local. | Low, after K5's tests. | About 20 lines; one `snapctl` call less per start. | «table-driven env mapping» |
+| K4 | `src/helper/env-wrapper:11-66` | Three shapes for one job. `zwave_env` (7 keys), hand-written blocks for `mqtt.name` and `session.secret`, and `timezone`, which asks snapd twice (64–65). `SERVER_SSL` is exported to the app, which never reads it. | One helper `export_or_unset <key> <VAR>` for the 10 keys that are exported only when set. `SERVER_SSL` becomes a local. | Low, after K5's tests. One behaviour change (D3). | About 20 lines; one `snapctl` call less per start. | «table-driven env mapping» |
 | K5 | `tests/env_wrapper_test.sh` | Four exports have no test. Mutations that stop exporting `TZ`, `MQTT_NAME`, `HTTPS` or `FORCE_DISABLE_SSL` pass all 29 tests (Evidence, M4a/b/e/f). The tests also hand the whole `env` output to `assert_contains`, which prints all of it when it fails. | Add the missing tests first. Read one variable at a time with a helper. | None (tests only). | The rewrite in K4 is guarded. A failing test prints one line, not the environment. | «asserting on the full env output» |
 | K6 | `src/helper/functions:257`, `src/helper/env-wrapper:26`, `src/bin/help:17` | «HTTPS is on» (ssl is true and not force-disabled) is written twice, and `help` gets it by parsing the URL that `web_ui_url` prints. | One function `https_on` in `functions`; the three places call it. | Low. | One rule, one place. | new |
 | K7 | `src/helper/functions:63-80,197-208`, `src/hooks/post-refresh:8,13` | Seeding writes 6 journal lines per call, also when nothing changes. It sets `mqtt.name` to an empty value again on every call. `post-refresh` seeds twice; the first is not needed. With `mqtt.name` unset (the default), one refresh: 24 lines and 4 needless writes; every `snap set`: 6 lines and 1 write. | Log only when a key is set. Do not seed an empty default. Drop the first seed in `post-refresh`. | Low (D5, D6). | 0 lines when nothing changes. | new |
 | K8 | `src/helper/catalog:161` | `sort -u` only removes repeated namespace names. At each refresh the base's Rust `sort` tries to read the cgroup CPU limit and is denied (F7). | Remove duplicates with `awk`. | None. | No DENIED line per refresh. | F7 |
-| K9 | `src/helper/catalog:46,68,73,136`, `src/bin/backup:96` | Four recognisers for «credentials in a target»: a regex (validate, migration gate), an inline redaction in `validate_config`, a `sed` in `redact_url`, and Python's `urllib` in the migration. They disagree (F1–F3). | One rule in bash for «has a password», one `redact_url` for display. Python stays only to decode the password. | Medium: it decides what `snap set` refuses. Parity test against `urllib` (D9). | F1–F3 closed in one place. | F1, F2, F3 |
-| K10 | `src/bin/backup:673-690` | A restore that fails leaves the empty folder it made (`restored/<stamp>`). | Remove the folder when the snap made it and it is still empty. | Low. | No empty folders in ZUI's store browser. | «empty restored/<stamp>» |
+| K9 | `src/helper/catalog:46,68,73,136`, `src/bin/backup:96`, `src/bin/help:13-19`, `src/bin/ui:17-25,63` | Four recognisers for «credentials in a target»: a regex (validate, migration gate), an inline redaction in `validate_config`, a `sed` in `redact_url`, and Python's `urllib` in the migration. They disagree (F1–F3). `help` (no sudo) and the navigator print `backup.target` as stored. | One rule in bash for «has a password», one `redact_url` for every display. Python stays only to decode the password. | Medium: it decides what `snap set` refuses. Parity test against `urllib` (D9). | F1–F3 closed in one place; no command shows a stored password. | F1, F2, F3 |
+| K10 | `src/bin/backup:673-690` | A restore that fails leaves the empty folder it made (`restored/<stamp>`): when duplicity fails, and when the gpg agent cannot start. | Make the folder after the agent check; remove it when duplicity fails and it is still empty. | Low. | No empty folders in ZUI's store browser. | «empty restored/<stamp>» |
 | K11 | `snap/snapcraft.yaml:136`, `src/bin/backup:140` | 03:00 is written in both. Changing the status text alone fails one backup test; nothing ties it to the timer (Evidence, M7). | A packaging test that fails when the two differ. | None. | The two cannot drift. | «03:00 written twice» |
 | K12 | `src/bin/ui:29-37,191-193,85-88,197-201` | The edit widget and the restart offer are written twice. The MQTT copy lost the pre-fill that Settings has. | One `nav_edit_value` and one `nav_offer_restart`; both sections use them. MQTT edits start from the current value (never for the password). | Low. | About 15 lines; MQTT edits behave like Settings edits. | «nav_mqtt edits not pre-filled» |
 | K13 | `src/bin/help:37,39`, `src/bin/backup:151` | `help` asks for the service state twice. `backup status` has its own `:-3` for retention next to `retention()` (479). | Ask once; call `retention`. | None. | One `snapctl` call less; one default less. | «help calling service_state twice» |
@@ -108,7 +109,7 @@ again from today's code. Findings are numbered K1…; each says which known item
 |---|---|---|
 | F1, F2, F3 | In this wave, as K9 (D9). | One cause: four recognisers. |
 | F4 | Not in this wave. Stays open. | Seven unrelated hardening nits. None is duplicate or needless code. |
-| F5 | Not in this wave. Stays open. | The 17 denials need a device to trace. The `mkdir` of `/959/` was seen before W-15; W-15 removes audit files that name an old revision, the likely cause. S5 checks that it is gone. |
+| F5 | Not in this wave. Stays open. | The 17 denials need a device to trace. The `mkdir` of `/959/` was seen before W-15; W-15 removes audit files that name an old revision, the likely cause. S5 checks the journal for it. |
 | F6 | In this wave, as K14 (D8). | Five lines in a function this wave already tests. |
 | F7 | In this wave, as K8 (D7). | One line. |
 | F8 | Not in this wave. Stays open (D13). | Not a small packaging change. |
@@ -153,7 +154,17 @@ Each is proven unused by reading (K2, K3, K4, K15). Behaviour change: `ZWAVE_JS_
 code): the wrapper's output has no `ZWAVE_JS_CONF=` and no `SERVER_SSL=` line.
 
 **D3. The env mapping uses one local helper, not a catalog column.**
-Ten keys are «export when set» and get one line each: `export_if_set <key> <VAR>`.
+Ten keys are «export when set» and get one line each: `export_or_unset <key> <VAR>`.
+When the snap key is empty the helper removes the variable, also one the wrapper
+inherited. Today the ten differ: an unset key removes an inherited `MQTT_NAME` or
+`SESSION_SECRET`, but keeps an inherited `ZWAVE_PORT`, `KEY_*` or `TZ`. Behaviour
+change: those eight are now removed too. Why this way: the snap config is the one place
+these are set (CLAUDE.md: the wrapper «unsets vars that should be absent»), and «timezone
+unset = host time» then also holds for `exec` started from a shell that has `TZ`. Who
+could notice: someone who passes one of the eight to `exec` by hand or through a systemd
+override while the snap key is unset; they set the snap key instead. Tests: with all ten
+inherited and no snap key set, none reaches the app (fails on old code for the eight;
+a guard for the two).
 `HOST` and `PORT` stay always exported. The SSL and cookie block, the logs folder and the
 digest keep their own code: each has a rule of its own. A catalog column was the
 alternative. It was dropped: five keys could not use it, so a reader would have to look
@@ -189,29 +200,73 @@ owner-only, and how many could not be changed. The line about `settings.json` go
 function still never fails. Test: a `chmod` stub that fails for one entry.
 
 **D9. One rule decides whether a backup target holds a password (F1–F3).**
-- The rule, in bash, in `catalog`: take the text between `://` and the first `/`, `?` or
-  `#`. If it has an `@`, the part before the last `@` is the user info. A `:` followed by
-  at least one character in the user info is a password. This is what `urllib` does, and
-  duplicity parses targets with `urllib`.
+The rule is in bash, in `catalog`, and has two parts. The authority is the text between
+`://` and the first `/`, `?` or `#`.
+- **Part 1, a password in the user info.** If the authority has an `@`, the part before
+  its last `@` is the user info. A `:` followed by at least one character in the user
+  info is a password. This is what `urllib` does, and duplicity parses targets with it.
+- **Part 2, a password cut short by an unencoded `/`, `?` or `#`.** It applies when an
+  `@` comes after the authority. Take the host part: the authority after its last `@`,
+  or all of it, without a leading `[…]` (IPv6). If a `:` follows and the text after the
+  first `:` is not empty, not all digits and does not start with `:`, the target is
+  refused. Why: after the host only a port number can follow, so this is a typed
+  password, and such a target can never work (`urllib`'s `.port` raises). The leading
+  `:` exception keeps rsync's `host::module`.
 - `rclone://` never holds a password: what follows is `remote:path`, not a host.
-- `validate_config` and the gate of `migrate_backup_password` use this rule. The regex
-  `BACKUP_TARGET_PW_RE` goes. Python stays in the migration, only to decode the password.
-- `redact_url` moves to `functions` and is the only redaction. Rule: when the target has
-  an `@`, print the scheme, `<redacted>@`, and what follows the **last** `@`. It hides
-  more than needed in rare cases (an `@` in a path or query); it never shows a password.
+- Nothing that `snap set` refuses today for a password becomes accepted, except the two
+  false positives F1 and F3 and the limit below.
+- **Known limit:** a password of digits only, cut by `?` or `#` (`sftp://u:1234#x@h`),
+  reads as host and port, exactly like F1's `s3://h:1?a=b@c`. It is accepted (refused
+  today) and stays in the config. It is always shown redacted.
+- `validate_config` uses both parts; the message is today's (no value, points to
+  `set-credential`). The gate of `migrate_backup_password` uses part 1 only: those are
+  the passwords Python can decode. The regex `BACKUP_TARGET_PW_RE` goes.
+- **At a refresh**, a stored target that part 2 refuses is removed by `sanitize_config`,
+  as the `#` and `?` forms are today; the F2 form is new here. The password cannot be
+  moved: nobody can tell where it ends. The backup then reads «not configured» instead
+  of failing each night, so the hook logs why, without the value: «backup.target:
+  removed. Its password held an unencoded /, ? or #, so it never worked. Set the target
+  again without the password and store the password with: sudo zwave-js-ui.backup
+  set-credential BACKEND_PASSWORD». A digits-only one (the limit) stays stored.
+- `redact_url` moves to `functions` and is the only redaction. Rule: a target without
+  `@` is printed as it is. With an `@`: the scheme and `://` when it has them, then
+  `<redacted>@`, then what follows the **last** `@`. So `u:pw@host/x` (no scheme, as
+  `validate_config` may get) prints `<redacted>@host/x`, as today. It hides more than
+  needed in rare cases (an `@` in a path or query); it never shows a password.
+- Every place that shows `backup.target` uses `redact_url`: `backup status`, the restore
+  hint, the «Shipped» line, `validate_config`'s error, and new: `help`'s settings table
+  (it runs without sudo, so any local user sees it today), the navigator's list, its
+  «current» row and its «set to» line. The navigator's edit pre-fill keeps the stored
+  value: it is root only and needed to edit.
 - Why bash and not Python for the rule: `validate_config` runs in `configure` at every
-  `snap set`; a Python start per run costs more than ten lines of bash.
-- Results: `s3://h:1?a=b@c` is accepted (F1). `sftp://u:pa/ss@h/x` is accepted as today
-  and now shown redacted (F2). `rclone://remote:path@x` is accepted and never rewritten
-  (F3). `sftp://u:pa#ss@h/x` is no longer removed at refresh; it is kept, shown redacted,
-  and duplicity reports it as a failed run.
-- Tests (fail on old code): each case above; a parity table that compares the bash rule
-  with `urllib` for about 20 targets.
+  `snap set`; a Python start per run costs more than twenty lines of bash.
 
-**D10. A failed restore removes the folder it made.**
-Only when the snap created the folder in this run and it is still empty. A folder given
-with `--into` that existed before is never removed. A folder with partial files stays
-for inspection. Test: a failing duplicity stub leaves no `restored/<stamp>`.
+| Target | Today | After | Note |
+|---|---|---|---|
+| `sftp://u:pw@nas/zui`, `s3://KEY:SECRET@bucket/x` | refused | refused | part 1; moved at refresh |
+| `ftp://joe@example.com:pw@host/x` | accepted | refused | part 1; today's regex stops at the first `@` |
+| `s3://h:1?a=b@c` | refused | accepted | F1 |
+| `rclone://remote:path@x` | refused, rewritten at refresh | accepted, never rewritten | F3 |
+| `sftp://u:pa#ss@h/x`, `sftp://u:pa?ss@h/x` | refused, removed at refresh | the same | part 2 |
+| `sftp://u:pa/ss@h/x`, `sftp://u:pa:ss/x@h` | accepted, shown raw | refused, removed at refresh | F2, part 2 |
+| `sftp://u:1234#x@h` | refused | accepted, shown redacted | the known limit |
+| `rsync://host::module/dir`, also with `@x` at the end | accepted | accepted | |
+| `sftp://[::1]:22/x@y`, `sftp://u:@nas/zui` | accepted | accepted | |
+
+- Tests (fail on old code): each changed row above; the refresh log line for the F2
+  form, without the value; `help`'s table and the navigator's list show a stored
+  `sftp://u:1234#x@h` redacted; `redact_url 'u:pw@host/x'`. A parity table compares part 1
+  with `urllib`'s `.password` for about 20 targets that `urllib` can use; a second list
+  holds the refused, unusable targets (part 2), where `urllib` sees no password at all.
+
+**D10. A failed restore leaves no empty folder.**
+Two exits leave one today: duplicity fails, and the gpg agent cannot start
+(`ensure_agent`). The folder is now made after the agent check, so that exit makes
+none. When duplicity fails, the folder is removed only when the snap created it in this
+run and it is still empty. A folder given with `--into` that existed before is never
+removed (it is still checked for being empty first). A folder with partial files stays
+for inspection. Tests (fail on old code): a failing agent stub and a failing duplicity
+stub each leave no `restored/<stamp>`; an `--into` folder that existed stays.
 
 **D11. 03:00 stays in two places, tied by a test.**
 Reading the time from `meta/snap.yaml` at run time was the alternative. It adds a code
@@ -233,18 +288,18 @@ out in that case. The findings are recorded above for the follow-up.
 One PR because the tasks share files (`functions`, `catalog`, `env-wrapper`) and each PR
 costs one multi-arch build. Tasks:
 1. Wrapper tests first (K5).
-2. `env-wrapper` and `functions`: dead code, `export_if_set`, `https_on` (K2, K3, K4, K6).
+2. `env-wrapper` and `functions`: dead code, `export_or_unset`, `https_on` (K2, K3, K4, K6).
 3. Hooks: delete `pre-refresh`, quiet seeding, one seed, `awk` (K1, K7, K8).
 4. `secure_data_dirs` message (K14).
-5. Backup target: one password rule, one redaction (K9).
+5. Backup target: one password rule, one redaction, used by `help` and the navigator too (K9).
 6. Backup: restore clean-up, retention, the 03:00 test (K10, K11, K13).
 7. Navigator and `help` (K12, K13).
 8. `snapcraft.yaml` comments and docs (K15; CLAUDE.md and README follow the code).
 Then the whole-branch review, with the mutation table run again.
 
 **D15. No other behaviour changes.**
-Same config keys, same commands, same output, except what D2, D6, D8, D9, D10 and D12
-name. Every one of those has a test that fails on the old code.
+Same config keys, same commands, same output, except what D2, D3, D6, D8, D9, D10 and
+D12 name. Every one of those has a test that fails on the old code.
 
 ## Evidence (2027-01-01, on d025b33, run from the worktree)
 
@@ -280,28 +335,43 @@ logs 71, packaging 69, service_cmds 12, ui_nav 66, ui 99. Total 993 passed, 0 fa
 
 Each mutation was applied alone and undone; the tree was clean afterwards.
 
+Added in the revision (no suite run; by reading and one prototype script):
+
+| Id | Check | Result |
+|---|---|---|
+| P1 | D9's rule as a bash prototype, today's regex and `urllib`, on 31 targets | every row of D9's table as written; of the 22 targets whose `.port` does not raise, part 1 agrees with `urllib`'s `.password` on 21; the other is `rclone://remote:path@x` (F3, exempt) |
+| P2 | `env-wrapper:37-66` read | `MQTT_NAME` and `SESSION_SECRET` are assigned, then unset when empty; `zwave_env` and the `timezone` block never unset: **no test with inherited values** |
+| P3 | `help:13-19`, `ui:17-25,63` read | only `type = secret` is hidden; `backup.target` is printed as stored: **gap** |
+| P4 | `backup:673-684` read | `mkdir` runs before `ensure_agent`; its `exit 1` leaves the folder: **gap** |
+
+New mutations for S2, each must fail a test on the PR head: `export_or_unset` never
+unsets; part 2 of the rule never matches; `help` prints `backup.target` raw; the
+navigator's list prints it raw; the folder is made before the agent check; the clean-up
+after a failed duplicity is gone.
+
 ## Acceptance steps
 
 - **S1.** Agent: run all suites and shellcheck on the PR head. All pass; report the
   numbers next to the baseline (993).
 - **S2.** Agent: run the mutation table on the PR head. M4a, M4b, M4e and M4f now fail a
-  test; every mutation named in D5–D12 fails its test. Report the table.
+  test; every mutation named in D3 and D5–D12 fails its test. Report the table.
 - **S3.** Agent: the PR's build is green on all three architectures. On a device that
   runs the snap from the PR's channel (the cabin Pi only with Joachim's go), refresh from
   the current release. The refresh completes and the service is active afterwards.
 - **S4.** Agent: on that device, after the refresh, the journal has no «Testing …, or
   setting» line from the hooks and no DENIED line for `sort` on `cpu.max`. The running
   daemon's environment has `HOST` and `PORT` and no `ZWAVE_JS_CONF` (names only, never values).
-- **S5.** Agent: on that device, a restore that fails leaves no empty folder under
-  `restored/`; `backup status` shows the target redacted; the journal since the refresh
-  has no `mkdir` of an old revision folder (F5).
+- **S5.** Agent: on that device, the journal since the refresh has no `mkdir` of an old
+  revision folder (F5). (The failed restore and the redacted target are not tested on
+  the device: the cabin Pi has no backup target. The tests of D9 and D10 cover them.)
 
 No step needs Joachim's own eyes or hands: the navigator change is covered by tests
 against the gum call, and Settings already uses the same pre-fill on devices.
 
 ## Left to the plan
 
-- The exact code of `export_if_set`, `https_on`, the password rule and `redact_url`.
-- The list of targets in the parity table (it must hold the F1–F3 cases, an IPv6 host,
-  an empty password, and an `@` in a password).
+- The exact code of `export_or_unset`, `https_on`, the password rule and `redact_url`.
+- The list of targets in the parity table (it must hold every row of D9's table, an
+  IPv6 host, an empty password, and an `@` in a password).
+- How `sanitize_config` tells the part 2 case apart for its log line.
 - Whether `nav_edit_value` lives in `bin/ui` or `helper/ui` (it calls only `ui_*`).
