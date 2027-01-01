@@ -27,8 +27,10 @@ assert_eq "$(catalog_keys_for backup)" "$(printf 'backup.target\nbackup.encrypt\
 assert_eq "$(catalog_keys_for backup | grep -c .)" "6" "keys_for backup: 6 keys"
 # K1: every key the code reads names a catalog row (D1 rejects/sanitizes anything else)
 _used="$( { grep -oE 'cfg [a-z][a-z-]*' "$ROOT/src/bin/backup" | awk '{print "backup."$2}'
-            grep -ohE 'snapctl get [a-z][a-z.-]*' "$ROOT/src/helper/env-wrapper" "$ROOT/src/helper/functions" "$ROOT/src/bin/help" "$ROOT/src/bin/ui" | awk '{print $3}'; } | sort -u)"
+            grep -ohE 'snapctl get [a-z][a-z.-]*' "$ROOT/src/helper/env-wrapper" "$ROOT/src/helper/functions" "$ROOT/src/bin/help" "$ROOT/src/bin/ui" | awk '{print $3}'
+            grep -oE '^export_or_unset [a-z][a-z.0-9-]*' "$ROOT/src/helper/env-wrapper" | awk '{print $2}'; } | sort -u)"
 _rc=0; [ "$(grep -c . <<<"$_used")" -ge 10 ] || _rc=1; assert_status "$_rc" 0 "K1: grep found the code's keys"
+assert_eq "$(grep -c '^export_or_unset ' "$ROOT/src/helper/env-wrapper")" "10" "K1: the wrapper's ten export-when-set keys are checked too"
 for _k in $_used; do
 	_rc=0; catalog_keys | grep -qxF -- "$_k" || _rc=1; assert_status "$_rc" 0 "K1: $_k (read by the code) is in the catalog"
 done

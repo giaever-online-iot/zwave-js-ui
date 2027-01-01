@@ -73,6 +73,14 @@ assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=true whas 
 for v in HTTPS USE_SECURE_COOKIE FORCE_DISABLE_SSL; do
     assert_eq "$(export "$v=true"; SNAPCTL_server_ssl=false whas "$v")" "0" "X5: inherited $v=true does not reach the app while HTTPS is off"
 done
+# W-2 D3: a key with no value removes its variable, also one the caller's environment brought along
+for v in ZWAVE_PORT KEY_S2_Unauthenticated KEY_S2_Authenticated KEY_S2_AccessControl KEY_LR_S2_Authenticated KEY_LR_S2_AccessControl KEY_S0_Legacy TZ MQTT_NAME SESSION_SECRET; do
+    assert_eq "$(export "$v=inherited"; whas "$v")" "0" "X1: inherited $v does not reach the app while its snap key is unset"
+done
+assert_eq "$(export TZ=inherited; SNAPCTL_timezone=Europe/Oslo wvar TZ)" "Europe/Oslo" "X2: a set snap key wins over an inherited value"
+# W-2 D2: SERVER_SSL was exported next to HTTPS; the app reads only HTTPS
+assert_eq "$(SNAPCTL_server_ssl=true whas SERVER_SSL)" "0" "X3: SERVER_SSL is not exported"
+assert_eq "$(export SERVER_SSL=inherited; whas SERVER_SSL)" "0" "X3: an inherited SERVER_SSL does not reach the app"
 # W-2 K2: a command named npm is exec'd like any other (the old branch cd'ed to a folder that does not exist)
 mkdir -p "$LD/bin"; printf '#!/bin/sh\necho "npm-ran $*"\n' > "$LD/bin/npm"; chmod +x "$LD/bin/npm"
 assert_eq "$(bash "$ROOT/src/helper/env-wrapper" "$LD/bin/npm" run x 2>/dev/null)" "npm-ran run x" "X4: a command named npm is exec'd as it is"
