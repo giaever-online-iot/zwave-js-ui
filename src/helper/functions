@@ -276,20 +276,24 @@ service_state() {              # "enabled active", "disabled inactive", or "unkn
 # chmod on $SNAP_DATA and $SNAP_COMMON themselves, so this tightens their DIRECT children: a
 # child directory at 0700 makes everything below it unreachable, so it is never recursive.
 # Symlinks are skipped (chmod would follow them out of the directory). Never fails (a failing
-# hook makes snapd undo the refresh): a failed chmod logs.
+# hook makes snapd undo the refresh). It logs how many entries it made owner-only and, when
+# some are still loose afterwards (W-2 D8: an entry root does not own), how many it could not.
 function secure_data_dirs {
-    local d n
+    local d n left
     for d in "${SNAP_DATA:-}" "${SNAP_COMMON:-}"; do
         [ -n "${d}" ] && [ -d "${d}" ] || continue
-        n="$(find "${d}" -mindepth 1 -maxdepth 1 ! -type l -perm /077 -printf . 2>/dev/null | wc -c)"
+        n="$(_loose_entries "${d}")"
         [ "${n}" -gt 0 ] 2>/dev/null || continue
-        if find "${d}" -mindepth 1 -maxdepth 1 ! -type l -perm /077 -exec chmod go-rwx {} + 2>/dev/null; then
-            lprint "${d}: ${n} item(s) made owner-only"
-        else
-            lprint "could not make the files in ${d} owner-only — other local accounts may read settings.json"
-        fi
+        find "${d}" -mindepth 1 -maxdepth 1 ! -type l -perm /077 -exec chmod go-rwx {} + 2>/dev/null || true
+        left="$(_loose_entries "${d}")"
+        [ "${left}" -le "${n}" ] 2>/dev/null || left="${n}"
+        if [ "$((n - left))" -gt 0 ]; then lprint "${d}: $((n - left)) item(s) made owner-only"; fi
+        if [ "${left}" -gt 0 ]; then lprint "${d}: ${left} item(s) could not be made owner-only"; fi
     done
     return 0
+}
+function _loose_entries {   # <dir> -> how many of its direct entries (symlinks aside) others can reach
+    find "${1}" -mindepth 1 -maxdepth 1 ! -type l -perm /077 -printf . 2>/dev/null | wc -c
 }
 
 # W-4 D5/D6 (audit D9): duplicity backend credentials live in a root-only file, one

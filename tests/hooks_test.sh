@@ -158,9 +158,19 @@ for h in install post-refresh configure; do reset_state "${VALID[@]}"; loosen; :
 done
 printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/chmod"; /usr/bin/chmod +x "$T/bin/chmod"
 reset_state "${VALID[@]}"; loosen; run_hook post-refresh; assert_status "$?" 0 "M5: chmod fails -> post-refresh rc 0"
-assert_contains "$(cat "$LOGGER_LOG")" "could not make the files in $SNAP_DATA owner-only — other local accounts may read settings.json" "M5: failure logged"
+assert_contains "$(cat "$LOGGER_LOG")" "$SNAP_DATA: 2 item(s) could not be made owner-only" "M5: failure logged with its count"
+assert_eq "$(grep -c 'item(s) made owner-only' "$LOGGER_LOG")" "0" "M5: nothing is reported as made owner-only"
 reset_state "${VALID[@]}"; loosen; run_hook install; assert_status "$?" 0 "M5: chmod fails -> install rc 0 (set -e hook)"
 reset_state "${VALID[@]}"; loosen; run_hook configure; assert_status "$?" 0 "M5: chmod fails -> configure rc 0"
+# W-2 D8 (F6): one entry cannot be changed (not owned by root); the rest is tightened and the log says both
+printf '#!/usr/bin/env bash\nrc=0; a=()\nfor x in "$@"; do case "$x" in */loose.json) rc=1 ;; *) a+=("$x") ;; esac; done\n/usr/bin/chmod "${a[@]}" || rc=1\nexit "$rc"\n' > "$T/bin/chmod"; /usr/bin/chmod +x "$T/bin/chmod"
+for h in install post-refresh configure; do
+    reset_state "${VALID[@]}"; loosen; run_hook "$h"; assert_status "$?" 0 "M8: $h rc 0 when one entry cannot be changed"
+    assert_eq "$(stat -c %a "$SNAP_DATA/sub" "$SNAP_DATA/loose.json" | paste -sd' ')" "700 644" "M8: $h -> the rest is tightened, the one entry is not"
+    assert_contains "$(cat "$LOGGER_LOG")" "$SNAP_DATA: 1 item(s) made owner-only" "M8: $h logs what it changed"
+    assert_contains "$(cat "$LOGGER_LOG")" "$SNAP_DATA: 1 item(s) could not be made owner-only" "M8: $h logs what it could not change"
+    assert_not_contains "$(cat "$LOGGER_LOG")" "may read settings.json" "M8: $h -> no claim that others may read settings.json"
+done
 rm -f "$T/bin/chmod"
 ( source "$ROOT/src/helper/functions"; SNAP_DATA="$T/missing" SNAP_COMMON="" secure_data_dirs ); assert_status "$?" 0 "M6: missing/unset dir -> rc 0"
 export SNAP_DATA="$D2_DATA" SNAP_COMMON="$D2_COMMON"
