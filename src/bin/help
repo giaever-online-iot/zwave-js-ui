@@ -12,6 +12,7 @@ settings_rows() {              # catalog (common only) + live values -> TSV: key
         [ "$scope" = common ] || continue           # advanced keys stay out of the help table
         cur="$(snapctl get "$key" 2>/dev/null)"
         [ "$type" = secret ] && [ -n "$cur" ] && cur="(hidden)"
+        [ "$key" = backup.target ] && cur="$(redact_url "$cur")"     # help needs no sudo: never show credentials
         if [ "$key" = session.cookie-secure ] && [ -z "$cur" ]; then
             # the effective HTTPS, the same rule env-wrapper exports by
             if https_on; then cur="(follows server.ssl: true)"; else cur="(follows server.ssl: false)"; fi

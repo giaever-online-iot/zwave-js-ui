@@ -5,7 +5,12 @@ source "$SNAP/helper/functions"
 source "$SNAP/helper/ui"
 source "$SNAP/helper/catalog"
 
-# --- section stubs (replaced in Tasks 2-5) ---
+nav_shown() {                  # $1 key, $2 value -> what the navigator may display: secrets hidden, a backup target redacted
+    if catalog_is_secret "$1" && [ -n "$2" ]; then printf '(hidden)'
+    elif [ "$1" = backup.target ]; then redact_url "$2"
+    else printf '%s' "$2"; fi
+}
+
 nav_settings() {               # browse the catalog; edit via snapctl (nav_set_apply validates + re-seeds + offers restart,
                                # because snapd skips the configure hook for in-app snapctl writes)
     local choice key type def desc cur raw act new
@@ -14,14 +19,14 @@ nav_settings() {               # browse the catalog; edit via snapctl (nav_set_a
         # build the key list with current values inline (Back first; pick one with the arrow keys)
         local items=() k v
         while IFS= read -r k; do
-            v="$(snapctl get "$k" 2>/dev/null)"; catalog_is_secret "$k" && [ -n "$v" ] && v="(hidden)"
+            v="$(nav_shown "$k" "$(snapctl get "$k" 2>/dev/null)")"
             items+=("$k = ${v:-(unset)}")
         done < <(catalog_keys)
         choice="$(ui_choose "Setting" "" "← Back" "${items[@]}")" || return
         [ "$choice" = "← Back" ] && return
         key="${choice%% = *}"
         type="$(catalog_field "$key" 2)"; def="$(catalog_field "$key" 3)"; desc="$(catalog_field "$key" 4)"
-        cur="$(snapctl get "$key" 2>/dev/null)"; raw="$cur"; catalog_is_secret "$key" && [ -n "$cur" ] && cur="(hidden)"
+        raw="$(snapctl get "$key" 2>/dev/null)"; cur="$(nav_shown "$key" "$raw")"   # raw: the edit pre-fill (root only)
         ui_kv "key" "$key" "current" "${cur:-(unset)}" "default" "$def" "type" "$type" "description" "$desc"
         act="$(ui_choose "Action for $key" "" "← Back" "Edit" "Reset to default")" || continue
         case "$act" in
@@ -60,8 +65,7 @@ nav_set_apply() {              # $1 key, $2 value, $3 set|unset. snapd commits i
             return
         fi
         snapctl set "$key=$val" || { ui_err "snapctl could not set $key"; ui_pause; return; }
-        shown="$val"; catalog_is_secret "$key" && shown="(hidden)"
-        ui_ok "$key set to $shown"
+        ui_ok "$key set to $(nav_shown "$key" "$val")"
     else
         local raw; raw="$(snapctl get "$key" 2>/dev/null)"   # restored if the reset breaks a cross-key rule
         snapctl unset "$key" || { ui_err "snapctl could not unset $key"; ui_pause; return; }
@@ -73,8 +77,7 @@ nav_set_apply() {              # $1 key, $2 value, $3 set|unset. snapd commits i
             ui_pause
             return
         fi
-        shown="$(snapctl get "$key" 2>/dev/null)"
-        catalog_is_secret "$key" && [ -n "$shown" ] && shown="(hidden)"
+        shown="$(nav_shown "$key" "$(snapctl get "$key" 2>/dev/null)")"
         # Nothing stored: the default applies at run time (backup.retention, …) — show it.
         [ -n "$shown" ] || shown="$(catalog_field "$key" 3)"
         ui_ok "$key reset to default: ${shown:-(unset)}"

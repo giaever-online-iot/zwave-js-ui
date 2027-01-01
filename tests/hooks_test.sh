@@ -197,6 +197,39 @@ rm -f "$T/bin/mktemp"; assert_contains "$(cat "$LOGGER_LOG")" "could not move it
 assert_eq "$(grep -c '^set backup.target' "$SNAPCTL_LOG")" "0" "B5: target not rewritten when the password was not stored"
 reset_state "${VALID[@]}" 'backup.target=sftp://u@h/x'; SNAP="$FS" run_hook post-refresh; assert_eq "$(cat "$SNAPCTL_STATE/backup.target")" "sftp://u@h/x" "B6: no password -> untouched"
 assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B6: and nothing logged"
+# W-2 D9: the refresh path of the one password rule
+CUTMSG="backup.target: removed. Its password held an unencoded /, ? or #, so it never worked. Set the target again without the password and store the password with: sudo zwave-js-ui.backup set-credential BACKEND_PASSWORD"
+for t in 'sftp://u:pa/SENT@h/x' 'sftp://u:pa#SENT@h/x' 'sftp://host::SENT/y@z'; do
+    rm -f "$BE"; reset_state "${VALID[@]}" "backup.target=$t"; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B7: $t -> rc 0"
+    _rc=0; [ ! -e "$SNAPCTL_STATE/backup.target" ] || _rc=1; assert_status "$_rc" 0 "B7: $t -> the target is removed"
+    assert_eq "$(grep -cF "$CUTMSG" "$LOGGER_LOG")" "1" "B7: $t -> the log says why, once"
+    assert_not_contains "$(cat "$LOGGER_LOG" "$SNAPCTL_LOG" "$T/stdout" "$T/stderr")" "SENT" "B7: $t -> the value is never logged"
+    assert_not_contains "$(cat "$LOGGER_LOG")" "could not move" "B7: $t -> the migration does not try (nobody can tell where the password ends)"
+    _rc=0; [ ! -e "$BE" ] || _rc=1; assert_status "$_rc" 0 "B7: $t -> no backup.env written"
+    SNAP="$FS" run_hook configure; assert_status "$?" 0 "B7: $t -> the configure that follows exits 0"
+done
+for t in 'rclone://remote:path@x' 'sftp://u:1234#x@h' 's3://h:1?a=b@c' 'rsync://u@host:22::/module/x@y'; do
+    rm -f "$BE"; reset_state "${VALID[@]}" "backup.target=$t"; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B8: $t -> rc 0"
+    assert_eq "$(cat "$SNAPCTL_STATE/backup.target" 2>/dev/null)" "$t" "B8: $t -> stored as it was"
+    assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target:" "B8: $t -> nothing logged"
+    _rc=0; [ ! -e "$BE" ] || _rc=1; assert_status "$_rc" 0 "B8: $t -> no backup.env written"
+    SNAP="$FS" run_hook configure; assert_status "$?" 0 "B8: $t -> configure accepts it"
+done
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=ftp://joe@example.com:SENT@host/x'; SNAP="$FS" run_hook post-refresh
+assert_eq "$(cat "$SNAPCTL_STATE/backup.target" 2>/dev/null)" "ftp://joe@example.com@host/x" "B9: a user name with @: the password is moved (today's regex stopped at the first @)"
+assert_eq "$(cat "$BE" 2>/dev/null)" "BACKEND_PASSWORD=SENT" "B9: and stored"
+# Review focus 1: a password in the user info AND a port that is no number. The password is moved, the target can never work and goes.
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:SENT@h:x/y@z'; SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B10: rc 0"
+assert_eq "$(cat "$BE" 2>/dev/null)" "BACKEND_PASSWORD=SENT" "B10: the password is kept in backup.env"
+_rc=0; [ ! -e "$SNAPCTL_STATE/backup.target" ] || _rc=1; assert_status "$_rc" 0 "B10: the unusable target is removed"
+assert_not_contains "$(cat "$LOGGER_LOG" "$T/stdout" "$T/stderr")" "SENT" "B10: the value is never logged"
+# Review focus 2: snapd refuses the unset. The hook still exits 0 and claims nothing.
+rm -f "$BE"; reset_state "${VALID[@]}" 'backup.target=sftp://u:pa/SENT@h/x'; SNAPCTL_UNSET_FAIL=1 SNAP="$FS" run_hook post-refresh; assert_status "$?" 0 "B11: failed unset -> rc 0"
+assert_not_contains "$(cat "$LOGGER_LOG")" "backup.target: removed" "B11: failed unset -> no «removed» line"
+# Review focus 4: configure runs under set -e; a refused target prints the one !! line and nothing else
+reset_state "${VALID[@]}" 'backup.target=sftp://u:pa/SENT@h/x'; run_hook configure; assert_status "$?" 1 "C10: a cut-short password is refused at snap set"
+assert_eq "$(grep -vc '^!! backup.target must not contain a password' "$T/stderr")" "0" "C10: stderr holds only the !! line (no bash error under set -e)"
+assert_not_contains "$(cat "$T/stderr" "$LOGGER_LOG")" "SENT" "C10: the value is not echoed"
 # D8 end to end (branch review): post-refresh then configure, as one refresh runs them.
 # D8E2/D8E3 need the snapctl fixture to leave an emptied group as {} (like snapd) and unknown_config_keys
 # to ignore an empty map: both come with the W-14 fix (#276); red until that is on this branch.

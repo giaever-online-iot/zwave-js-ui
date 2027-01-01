@@ -467,6 +467,10 @@ assert_eq "$(cat "$BE")" "BACKEND_PASSWORD=NEWSENTINEL" "W7: file unchanged afte
 assert_eq "$(find "$SNAP_COMMON" -maxdepth 1 -name '.backup.env.*' | wc -l)" "0" "W7: no temp files left behind"
 rm -f "$BE"; assert_contains "$(cmd_status 2>&1)" "(none)" "W6: no file -> (none)"
 
+# W-2 D9: the F2 form (an unencoded / in the password) is hidden too; the old sed showed it raw
+out="$(SNAPCTL_backup_target='sftp://u:pa/SENTINEL@h/x' cmd_status 2>&1)"
+assert_contains "$out" "sftp://<redacted>@h/x" "R0: status hides a cut-short password"; assert_not_contains "$out" "SENTINEL" "R0: no password"
+_rc=0; grep -q 'redact_url()' "$ROOT/src/bin/backup" && _rc=1; assert_status "$_rc" 0 "R0: backup has no redaction of its own"
 # D9: status and the restore hint print the target redacted
 out="$(SNAPCTL_backup_target='sftp://u:SENTINEL@h/x' cmd_status 2>&1)"
 assert_contains "$out" "sftp://<redacted>@h/x" "R1: status target redacted"; assert_not_contains "$out" "SENTINEL" "R1: no password"

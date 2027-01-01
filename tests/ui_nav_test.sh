@@ -169,6 +169,16 @@ assert_eq "$(cat "$ST/server.ssl")" "true" "N18: stored server.ssl is true again
 assert_not_contains "$(cat "$GUM_LOG")" "confirm" "N18: no restart offer"; assert_not_contains "$out" "RAN_restart" "N18: no restart"
 eval "$_prev_snapctl"
 
+# W-2 D9: the navigator shows backup.target redacted (list, current row, "set to"); the edit pre-fill keeps the stored value
+: > "$GUM_LOG"; : > "$SET_LOG"; printf '%s\n' "backup.target" "Edit" "← Back" > "$CQ"; printf 'sftp://u:5678#x@h2\n' > "$INQ"
+out="$(SNAPCTL_backup_target='sftp://u:1234#x@h' UI_ASSUME_TTY=1 GUM_CHOOSE_QUEUE="$CQ" GUM_INPUT_QUEUE="$INQ" nav_settings 2>&1)"
+assert_contains "$(head -n1 "$GUM_LOG")" "backup.target = sftp://<redacted>@h " "N19: the settings list shows the target redacted"
+assert_not_contains "$(head -n1 "$GUM_LOG")" "1234" "N19: no credentials in the list"
+assert_contains "$out" "sftp://<redacted>@h" "N19: the current row is redacted"; assert_not_contains "$out" "1234" "N19: no stored credentials on screen"
+assert_contains "$out" "backup.target set to sftp://<redacted>@h2" "N19: the set-to line is redacted"; assert_not_contains "$out" "5678" "N19: no new credentials on screen"
+assert_contains "$(grep '^input' "$GUM_LOG")" "input --value sftp://u:1234#x@h --header backup.target = " "N19: the edit starts from the stored value (root only)"
+assert_contains "$(cat "$SET_LOG")" "set backup.target=sftp://u:5678#x@h2" "N19: what was typed is what is stored"
+
 # session.secret value is masked in the success banner (not leaked)
 # Re-source src/bin/ui to clear any spy overrides left by prior tests
 # shellcheck source=/dev/null

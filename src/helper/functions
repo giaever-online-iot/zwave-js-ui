@@ -247,6 +247,16 @@ function backup_dir {
     echo "${d:-$SNAP_DATA/backups}"
 }
 
+# W-2 D9: the only redaction of a backup target. No @: printed as it is. With one: the scheme://
+# (when it has one), then <redacted>@, then what follows the LAST @. It may hide more than the
+# credentials (an @ in a path or query); it never shows a password.
+redact_url() {                 # a backup target safe to show: everything before its LAST @ is hidden (W-2 D9)
+    local url="$1" scheme=""
+    case "$url" in *@*) ;; *) printf '%s' "$url"; return 0 ;; esac
+    if [[ "$url" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then scheme="${BASH_REMATCH[0]}"; fi
+    printf '%s<redacted>@%s' "$scheme" "${url##*@}"
+}
+
 snap_version() { yq eval '.version' "$SNAP/meta/snap.yaml"; }
 
 https_on() {                   # rc 0 when the web UI serves HTTPS: server.ssl is true and it is not force-disabled

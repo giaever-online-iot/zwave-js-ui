@@ -11,6 +11,8 @@ SNAP_COMMON="$(mktemp -d)"; export SNAP_COMMON
 snapctl() { case "$1 ${2:-}" in "get -d") [ $# -gt 2 ] || return 1; printf '%s' "${SNAPCTL_D:-{}}" ;; get*) local k="${2//[.-]/_}"; eval "printf '%s' \"\${SNAPCTL_${k}:-}\"" ;; *) : ;; esac; }
 
 # shellcheck source=/dev/null
+source "$ROOT/src/helper/functions"   # validate_config shows a refused target through redact_url
+# shellcheck source=/dev/null
 source "$ROOT/src/helper/catalog"
 
 settings_catalog | awk -F'\t' 'NF != 6 { exit 1 }';                       assert_status "$?" 0 "every row has 6 fields"
@@ -101,4 +103,77 @@ done
 out="$(validate_config backup.target 'sftp:/u:SENTINEL@h/x' 2>&1)"; assert_status "$?" 1 "T3: malformed URL with a password rejected"
 assert_not_contains "$out" "SENTINEL" "T3: malformed URL's userinfo not echoed"
 assert_eq "$(catalog_field backup.target 4)" "Duplicity target URL, no password (see backup set-credential)" "T4: description"
+# W-2 D9: one rule for "this target holds a password" (F1-F3)
+k() { backup_target_pw_kind "$1"; }
+# T5 parity: part 1 is urllib's .password, for targets urllib can use (.port does not raise)
+PAR="$(cat <<'EOF'
+sftp://u:pw@nas/zui
+s3://KEY:SECRET@bucket/x
+ftp://joe@example.com:pw@host/x
+s3://h:1?a=b@c
+sftp://u:1234#x@h
+sftp://[::1]:22/x@y
+sftp://u:@nas/zui
+sftp://user@nas/zui
+file:///mnt/usb/zui
+s3://bucket/path
+S3://bucket/x
+sftp://u@h:22/x
+sftp://u@[::1]/x
+sftp://u:pw@[fd00::1]:22/x
+gdrive://svc@proj.iam.gserviceaccount.com/f?myDriveFolderID=root
+sftp://u:p%40ss@h/x
+sftp://u:p@ss@h/x
+sftp://:pw@h/x
+sftp://a:b:c@h/x
+b2://id:KEY@bucket
+sftp://u@h/x@y
+imaps://u@h/INBOX
+sftp://u:%20@h/x
+webdavs://u:pw@h:8443/dav?x=1#f
+par2+sftp://u:pw@h/x
+EOF
+)"
+PY_PW='import sys, urllib.parse as u
+for line in sys.stdin:
+    p = u.urlsplit(line.rstrip("\n"))
+    try:
+        p.port
+    except ValueError:
+        print("unusable"); continue
+    print("userinfo" if p.password else "none")'
+paste <(printf '%s\n' "$PAR") <(printf '%s\n' "$PAR" | python3 -I -c "$PY_PW") > "$SNAP_COMMON/par"
+while IFS=$'\t' read -r _t _py; do
+    _mine="$(k "$_t")"; assert_eq "${_mine:-none}" "$_py" "T5: $_t agrees with urllib"
+done < "$SNAP_COMMON/par"
+assert_eq "$(grep -c . "$SNAP_COMMON/par")" "25" "T5: the parity table ran"
+assert_eq "$(grep -c "$(printf '\t')userinfo$" "$SNAP_COMMON/par")" "12" "T5: 12 of the 25 hold a password"
+# T6: a password cut short by an unencoded /, ? or # (part 2): urllib sees none and duplicity refuses the target
+for _t in 'sftp://u:pa#SENT@h/x' 'sftp://u:pa?SENT@h/x' 'sftp://u:pa/SENT@h/x' 'sftp://u:pa:SENT/x@h' 'sftp://host::x/y@z'; do
+    assert_eq "$(k "$_t")" "cut" "T6: $_t is a cut-short password"
+    assert_eq "$(printf '%s\n' "$_t" | python3 -I -c "$PY_PW")" "unusable" "T6: $_t: urllib cannot use it"
+    out="$(validate_config backup.target "$_t" 2>&1)"; assert_status "$?" 1 "T6: $_t rejected"
+    assert_contains "$out" "must not contain a password" "T6: $_t message"; assert_not_contains "$out" "SENT" "T6: $_t not echoed"
+done
+# T7: accepted. F1, F3, the known limit (digits only), duplicity's rsync exception, IPv6, an empty password
+for _t in 's3://h:1?a=b@c' 'rclone://remote:path@x' 'RCLONE://remote:path@x' 'sftp://u:1234#x@h' 'rsync://host::module/dir' 'rsync://host::module/dir@x' \
+          'rsync://host:22::module/x@y' 'rsync://u@host:22::/module/x@y' 'rsync://u:pa/ss@h::mod' 'rsync://u:pa#ss@h::mod' 'sftp://[::1]:22/x@y' 'sftp://u:@nas/zui'; do
+    assert_eq "$(k "$_t")" "" "T7: $_t holds no password"
+    validate_config backup.target "$_t" 2>/dev/null; assert_status "$?" 0 "T7: $_t accepted"
+done
+# T8: refused by part 1 where today's regex or urllib's port check looked away
+for _t in 'ftp://joe@example.com:SENT@host/x' 'rsync://u:SENT@h::mod' 'sftp://u:SENT@h:x/y@z'; do
+    assert_eq "$(k "$_t")" "userinfo" "T8: $_t holds a password"
+    out="$(validate_config backup.target "$_t" 2>&1)"; assert_status "$?" 1 "T8: $_t rejected"; assert_not_contains "$out" "SENT" "T8: $_t not echoed"
+done
+assert_eq "$(k 'u:pw@host/x')$(k 'sftp:/u:pw@h/x')$(k '')" "" "T9: no scheme:// -> the rule says nothing (the URL check refuses it)"
+out="$(validate_config backup.target 'u:SENT@host/x' 2>&1)"; assert_contains "$out" "got <redacted>@host/x" "T9: a refused non-URL is shown redacted"
+_rc=0; grep -q 'BACKUP_TARGET_PW_RE' "$ROOT/src/helper/catalog" && _rc=1; assert_status "$_rc" 0 "T10: the old regex is gone"
+# redact_url: the one redaction (helper/functions)
+assert_eq "$(redact_url 'u:pw@host/x')" "<redacted>@host/x" "RD1: no scheme"
+assert_eq "$(redact_url 'sftp://u:pa/ss@h/x')" "sftp://<redacted>@h/x" "RD2: the F2 form is hidden (the old sed showed it raw)"
+assert_eq "$(redact_url 'sftp://u:1234#x@h')" "sftp://<redacted>@h" "RD3: the known limit is hidden"
+assert_eq "$(redact_url 'sftp://u:p@ss@nas/zui')" "sftp://<redacted>@nas/zui" "RD4: the last @ splits"
+assert_eq "$(redact_url 'file:///srv/zui')$(redact_url 'sftp://nas/zui')$(redact_url '')" "file:///srv/zuisftp://nas/zui" "RD5: no @ -> unchanged"
+assert_eq "$(redact_url 'sftp://u:pw@[fd00::1]:22/x')" "sftp://<redacted>@[fd00::1]:22/x" "RD6: IPv6 host kept"
 finish

@@ -92,9 +92,6 @@ parse_collection_status() {
 
 last_run_file() { printf '%s' "$SNAP_COMMON/backup.last"; }
 
-# Hide user[:pass]@ in a URL before it reaches a terminal or log.
-redact_url() { printf '%s' "$1" | sed -E 's#(//)[^/]*@#\1<redacted>@#'; }
-
 # record_last_run <ok|failed|skipped> <detail> -> $SNAP_COMMON/backup.last, 0600.
 # Never fails the backup: a write problem only prints a notice.
 record_last_run() {
