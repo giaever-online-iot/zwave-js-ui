@@ -73,6 +73,9 @@ assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=true whas 
 for v in HTTPS USE_SECURE_COOKIE FORCE_DISABLE_SSL; do
     assert_eq "$(export "$v=true"; SNAPCTL_server_ssl=false whas "$v")" "0" "X5: inherited $v=true does not reach the app while HTTPS is off"
 done
+# W-2 K2: a command named npm is exec'd like any other (the old branch cd'ed to a folder that does not exist)
+mkdir -p "$LD/bin"; printf '#!/bin/sh\necho "npm-ran $*"\n' > "$LD/bin/npm"; chmod +x "$LD/bin/npm"
+assert_eq "$(bash "$ROOT/src/helper/env-wrapper" "$LD/bin/npm" run x 2>/dev/null)" "npm-ran run x" "X4: a command named npm is exec'd as it is"
 # D3: the daemon and exec write owner-only files
 out="$( umask 022; bash "$ROOT/src/helper/env-wrapper" bash -c umask 2>/dev/null )"
 assert_eq "$out" "0077" "U1: exec'd command runs under umask 077"
