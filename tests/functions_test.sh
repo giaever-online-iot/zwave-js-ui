@@ -84,5 +84,12 @@ assert_eq "$(SNAPCTL_server_host=:: web_ui_url)" "http://<this-machine>:8091" "W
 assert_eq "$(SNAPCTL_server_host=fd00::1 SNAPCTL_server_port=9000 web_ui_url)" "http://[fd00::1]:9000" "W4: ipv6 bracketed"
 assert_eq "$(SNAPCTL_server_host='[fd00::1]' web_ui_url)" "http://[fd00::1]:8091" "W4b: no double bracket"
 assert_eq "$(web_ui_url)" "http://<this-machine>:8091" "W4c: empty host/port -> defaults"
+# W-2 D4: one rule for "HTTPS is on"
+https_rc() { https_on; echo "$?"; }
+assert_eq "$(SNAPCTL_server_ssl=true https_rc)" "0" "H1: ssl=true -> on"
+assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=true https_rc)" "1" "H2: force-disabled -> off"
+assert_eq "$(SNAPCTL_server_ssl=false https_rc)" "1" "H3: ssl=false -> off"
+assert_eq "$(https_rc)" "1" "H4: nothing set -> off"
+assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=false https_rc)" "0" "H5: force-disable=false -> on"
 rm -f "$PLOG"
 finish

@@ -28,5 +28,5 @@ plugs_connected() { return 0; }   # always-connected stub for process-level test
 
 backup_dir() { echo "${SNAP_DATA:-/tmp}/backups"; }
 
-# web_ui_url is pure snapctl-get logic: load the REAL definition so the shim cannot drift.
-eval "$(sed -n '/^web_ui_url() {/,/^}/p' "$(dirname "${BASH_SOURCE[0]}")/../../../src/helper/functions")"
+# https_on and web_ui_url are pure snapctl-get logic: load the REAL definitions so the shim cannot drift.
+eval "$(sed -n '/^https_on() {/,/^}/p;/^web_ui_url() {/,/^}/p' "$(dirname "${BASH_SOURCE[0]}")/../../../src/helper/functions")"

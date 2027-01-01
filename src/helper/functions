@@ -250,9 +250,13 @@ function backup_dir {
 
 snap_version() { yq eval '.version' "$SNAP/meta/snap.yaml"; }
 
+https_on() {                   # rc 0 when the web UI serves HTTPS: server.ssl is true and it is not force-disabled
+    [ "$(snapctl get server.ssl 2>/dev/null)" = true ] && [ "$(snapctl get server.force-disable-ssl 2>/dev/null)" != true ]
+}
+
 web_ui_url() {                 # scheme://host:port the web UI answers on
     local scheme=http host port
-    [ "$(snapctl get server.ssl 2>/dev/null)" = true ] && [ "$(snapctl get server.force-disable-ssl 2>/dev/null)" != true ] && scheme=https
+    if https_on; then scheme=https; fi
     host="$(snapctl get server.host 2>/dev/null)"
     case "$host" in
         ''|0.0.0.0|::|'[::]') host="<this-machine>" ;;
