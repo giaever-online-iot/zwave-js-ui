@@ -18,6 +18,8 @@ assert_contains "$(cat "$R")" "sudo zwave-js-ui.enable" "C1: README getting star
 assert_not_contains "$(cat "$R")" "not strictly required" "C3: README no longer calls plugs optional"; assert_contains "$(cat "$R")" "refuses to start" "C3: README says required"
 assert_not_contains "$(cat "$C")" "22.20.0" "B2: no stale Node literal"
 assert_not_contains "$(cat "$C")" '`pre-refresh` — runs `test_device_priority_dir`' "B2: hooks attributed correctly"
+_rc=0; [ ! -e "$ROOT/src/hooks/pre-refresh" ] || _rc=1; assert_status "$_rc" 0 "W-2 D1: no pre-refresh hook"
+assert_not_contains "$(cat "$C")" '`pre-refresh` —' "W-2 D1: CLAUDE.md lists no pre-refresh hook"
 assert_contains "$(cat "$C")" "daemon_config_digest" "CLAUDE.md documents the digest gate"
 assert_eq "$(yq '.apps.backup-timer.timer' "$Y")" "03:00" "D8: backup timer at 03:00"
 for _c in enable disable restart exec ui logs backup help; do assert_contains "$(cat "$R")" "zwave-js-ui.$_c" "C23: README lists zwave-js-ui.$_c"; done
