@@ -6,7 +6,8 @@ source "$HERE/lib/assert.sh"
 export SNAP="$HERE/fixtures"
 SNAP_DATA="$(mktemp -d)"; export SNAP_DATA
 SNAP_COMMON="$(mktemp -d)"; export SNAP_COMMON
-trap 'rm -rf "$SNAP_DATA" "$SNAP_COMMON"' EXIT
+LD="$(mktemp -d "$ROOT/tests/.tmp.XXXXXX")"     # W-15 layout under the checkout, not /tmp
+trap 'rm -rf "$SNAP_DATA" "$SNAP_COMMON" "$LD"' EXIT
 export PATH="$HERE/fixtures/bin:$PATH"     # snapctl exec-stub on PATH
 
 # env-wrapper sets env from snapctl then exec's its argument; run `env` to observe.
@@ -60,4 +61,16 @@ assert_not_contains "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=
 # D3: the daemon and exec write owner-only files
 out="$( umask 022; bash "$ROOT/src/helper/env-wrapper" bash -c umask 2>/dev/null )"
 assert_eq "$out" "0077" "U1: exec'd command runs under umask 077"
+# W-15 D3: the driver logs go through <parent>/current only when current IS this revision.
+mkdir -p "$LD/1144/logs/zwavejs" "$LD/1138"; ln -s 1144 "$LD/current"
+ld_dir() { SNAP_DATA="$LD/1144" STORE_DIR="$LD/1144" SNAP_REVISION="${1:-1144}" run_wrapper | sed -n 's/^ZWAVEJS_LOGS_DIR=//p'; }
+assert_eq "$(ld_dir)" "$LD/current/logs/zwavejs" "LD1: current -> this revision: logs through current"
+rm "$LD/current"
+assert_eq "$(ld_dir)" "$LD/1144/logs/zwavejs" "LD2: no current -> today's path"
+ln -s 1144 "$LD/current"
+assert_eq "$(ld_dir 1145)" "$LD/1144/logs/zwavejs" "LD3: SNAP_REVISION is not SNAP_DATA's last component -> today's path"
+ln -sfn 1138 "$LD/current"
+assert_eq "$(ld_dir)" "$LD/1144/logs/zwavejs" "LD4: current -> another revision -> today's path"
+ln -sfn 1144 "$LD/current"
+assert_eq "$(realpath "$(ld_dir)")" "$(realpath "$LD/1144/logs/zwavejs")" "LD5: same folder the logs command reads"
 finish

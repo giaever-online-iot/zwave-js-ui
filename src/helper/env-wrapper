@@ -65,7 +65,17 @@ if [ -n "$(snapctl get timezone)" ]; then
     TZ=$(snapctl get timezone); export TZ
 fi
 
-export ZWAVEJS_LOGS_DIR="${STORE_DIR}/logs/zwavejs"
+# W-15 D3: write the logs through <parent>/current, so the absolute paths the rotate library
+# stores in its audit file stay valid in the next revision. Only when current IS this revision.
+LOGS_BASE="${STORE_DIR}"
+if [ -n "${SNAP_REVISION:-}" ] && [ "$(basename "${SNAP_DATA}")" = "${SNAP_REVISION}" ]; then
+    CUR="$(realpath -e "$(dirname "${SNAP_DATA}")/current" 2>/dev/null)"
+    if [ -n "${CUR}" ] && [ "${CUR}" = "$(realpath -e "${SNAP_DATA}" 2>/dev/null)" ]; then
+        LOGS_BASE="$(dirname "${SNAP_DATA}")/current"
+    fi
+fi
+export ZWAVEJS_LOGS_DIR="${LOGS_BASE}/logs/zwavejs"
+unset LOGS_BASE CUR
 BACKUPS_DIR="$(backup_dir)"; export BACKUPS_DIR
 
 # Record the config this daemon starts with; the configure hook restarts the
