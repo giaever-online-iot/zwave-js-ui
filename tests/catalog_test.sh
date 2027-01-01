@@ -70,6 +70,11 @@ assert_eq "$(SNAPCTL_D='{"mqtt":{"name":"a.b=c d"}}' unknown_config_keys)" "" "U
 # U9: arrays are leaves (snapd cannot unset a numeric path segment like server.l.0); an empty map holds no setting
 _u9="$(SNAPCTL_D='{"server":{"l":[1,2],"e":{},"ea":[],"host":"x"}}' unknown_config_keys | sort | tr '\n' ' ')"
 assert_eq "$_u9" "server.ea server.l " "U9: array leaves reported by their own key, the empty map not at all"
+# W-2 D7: no sort in unknown_config_keys (the base's sort reads the cgroup CPU limit; AppArmor denies it at each refresh)
+( sort() { echo called >> "$SNAP_COMMON/sort.calls"; command sort "$@"; }; SNAPCTL_D='{"server":{"prot":"1"}}' unknown_config_keys >/dev/null )
+_rc=0; [ ! -e "$SNAP_COMMON/sort.calls" ] || _rc=1; assert_status "$_rc" 0 "U10: unknown_config_keys does not run sort"
+( snapctl() { [ "$1 $2" = "get -d" ] && { shift 2; printf '%s\n' "$*" > "$SNAP_COMMON/getd.args"; }; printf '{}'; }; unknown_config_keys )
+assert_eq "$(cat "$SNAP_COMMON/getd.args")" "server session mqtt timezone backup zwave" "U11: each namespace is asked for once"
 # W-14: snapd leaves "session":{} after its last key is unset; that is no setting
 assert_eq "$(SNAPCTL_D='{"session":{}}' unknown_config_keys)" "" "W14-U1: empty group reports nothing"
 assert_eq "$(SNAPCTL_D='{"session":{"bogus":1}}' unknown_config_keys)" "session.bogus" "W14-U2: stray key in the group still reported"
