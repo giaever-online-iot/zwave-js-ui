@@ -208,16 +208,23 @@ The rule is in bash, in `catalog`, and has two parts. The authority is the text 
 - **Part 2, a password cut short by an unencoded `/`, `?` or `#`.** It applies when an
   `@` comes after the authority. Take the host part: the authority after its last `@`,
   or all of it, without a leading `[…]` (IPv6). If a `:` follows and the text after the
-  first `:` is not empty, not all digits and does not start with `:`, the target is
-  refused. Why: after the host only a port number can follow, so this is a typed
-  password, and such a target can never work (`urllib`'s `.port` raises). The leading
-  `:` exception keeps rsync's `host::module`.
+  first `:` is not empty and not all digits, the target is refused. Why: after the host
+  only a port number can follow, so this is a typed password, and duplicity itself
+  refuses such a target: `urllib`'s `.port` raises, and duplicity's `ParsedUrl`
+  (`backend.py`) turns that into `InvalidBackendURL`.
+- **The rsync exception, the same as duplicity's.** `ParsedUrl` lets a failing `.port`
+  pass in two cases: the scheme is `rclone`, or the scheme contains `rsync` and the
+  target matches `::[^:]*$`. Part 2 skips exactly those targets. This keeps
+  `rsync://host::module/dir` and `rsync://host:22::module/x@y`.
 - `rclone://` never holds a password: what follows is `remote:path`, not a host.
 - Nothing that `snap set` refuses today for a password becomes accepted, except the two
   false positives F1 and F3 and the limit below.
 - **Known limit:** a password of digits only, cut by `?` or `#` (`sftp://u:1234#x@h`),
   reads as host and port, exactly like F1's `s3://h:1?a=b@c`. It is accepted (refused
-  today) and stays in the config. It is always shown redacted.
+  today) and stays in the config. It is always shown redacted. The rsync exception has
+  the same cost: a typed password cut short in a target that ends in `::module`
+  (`rsync://u:pa/ss@h::mod`, accepted today; `rsync://u:pa#ss@h::mod`, refused today)
+  is accepted, stays stored and is shown redacted.
 - `validate_config` uses both parts; the message is today's (no value, points to
   `set-credential`). The gate of `migrate_backup_password` uses part 1 only: those are
   the passwords Python can decode. The regex `BACKUP_TARGET_PW_RE` goes.
@@ -250,7 +257,11 @@ The rule is in bash, in `catalog`, and has two parts. The authority is the text 
 | `sftp://u:pa#ss@h/x`, `sftp://u:pa?ss@h/x` | refused, removed at refresh | the same | part 2 |
 | `sftp://u:pa/ss@h/x`, `sftp://u:pa:ss/x@h` | accepted, shown raw | refused, removed at refresh | F2, part 2 |
 | `sftp://u:1234#x@h` | refused | accepted, shown redacted | the known limit |
-| `rsync://host::module/dir`, also with `@x` at the end | accepted | accepted | |
+| `rsync://host::module/dir`, also with `@x` at the end | accepted | accepted | rsync exception |
+| `rsync://host:22::module/x@y`, `rsync://u@host:22::/module/x@y` | accepted | accepted | rsync exception; duplicity accepts them |
+| `rsync://u:pw@h::mod` | refused | refused | part 1 |
+| `rsync://u:pa/ss@h::mod` | accepted | accepted, shown redacted | the known limit |
+| `sftp://host::x/y@z` | accepted | refused, removed at refresh | part 2; duplicity refuses it |
 | `sftp://[::1]:22/x@y`, `sftp://u:@nas/zui` | accepted | accepted | |
 
 - Tests (fail on old code): each changed row above; the refresh log line for the F2
@@ -339,7 +350,7 @@ Added in the revision (no suite run; by reading and one prototype script):
 
 | Id | Check | Result |
 |---|---|---|
-| P1 | D9's rule as a bash prototype, today's regex and `urllib`, on 31 targets | every row of D9's table as written; of the 22 targets whose `.port` does not raise, part 1 agrees with `urllib`'s `.password` on 21; the other is `rclone://remote:path@x` (F3, exempt) |
+| P1 | D9's rule as a bash prototype, today's regex and `urllib`, on 36 targets (the two `host:22::module` rsync rows included) | every row of D9's table as written; of the 22 targets whose `.port` does not raise, part 1 agrees with `urllib`'s `.password` on 21; the other is `rclone://remote:path@x` (F3, exempt) |
 | P2 | `env-wrapper:37-66` read | `MQTT_NAME` and `SESSION_SECRET` are assigned, then unset when empty; `zwave_env` and the `timezone` block never unset: **no test with inherited values** |
 | P3 | `help:13-19`, `ui:17-25,63` read | only `type = secret` is hidden; `backup.target` is printed as stored: **gap** |
 | P4 | `backup:673-684` read | `mkdir` runs before `ensure_agent`; its `exit 1` leaves the folder: **gap** |
