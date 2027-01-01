@@ -59,11 +59,11 @@ function require_root {
 }
 
 function testnset_config {
-    # Hooks run with DAEMONIZED=1, so these lprints land in syslog — never log
+    # Hooks run with DAEMONIZED=1, so the lprint lands in syslog — never log
     # secret values (session.secret would end up world-readable in the journal).
+    # Quiet when the key already has a value: a refresh with nothing to seed logs nothing.
     local shown="${2}"
     case "${1}" in *secret*) shown="(redacted)" ;; esac
-    lprint "Testing ${1}, or setting ${shown}"
     RES=$(snapctl get ${1})
     if [ $? -ne 0 ] || [ -z "${RES}" ]; then
         lprint "Setting ${1}=${shown}"
@@ -199,10 +199,9 @@ function test_default_config {
     testnset_config "server.ssl" false
     testnset_config "server.force-disable-ssl" false
 
-    # session.cookie-secure and timezone are not seeded: unset means "follows server.ssl"
-    # (env-wrapper) and "the host's zone" (D5, D6).
-
-    testnset_config "mqtt.name" ""
+    # session.cookie-secure, timezone and mqtt.name are not seeded: unset means "follows
+    # server.ssl" (env-wrapper), "the host's zone" and "no client name" (an empty value was
+    # a write with no effect).
 }
 
 # Older revisions seeded session.secret with a v1 UUID, which overrode the

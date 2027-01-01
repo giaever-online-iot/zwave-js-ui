@@ -109,6 +109,19 @@ assert_eq "$(cat "$SNAPCTL_STATE/backup.gdrive-credentials" 2>/dev/null)" "/x.js
 reset_state server.port=8091; run_hook configure; run_hook post-refresh
 assert_not_contains "$(cat "$SNAPCTL_LOG")" "set timezone" "P7: timezone never seeded"
 assert_not_contains "$(cat "$SNAPCTL_LOG")" "set session.cookie-secure" "P7: cookie-secure never seeded"
+# W-2 D6: seeding is quiet and writes only real defaults
+SEEDED=(server.host=0.0.0.0 server.port=8091 server.ssl=false server.force-disable-ssl=false)
+for h in install post-refresh configure; do
+    reset_state "${SEEDED[@]}"; run_hook "$h"; assert_status "$?" 0 "Q1: $h rc 0"
+    assert_eq "$(grep -cE 'Testing |Setting ' "$LOGGER_LOG")" "0" "Q1: $h with nothing to seed logs no seeding line"
+    assert_eq "$(grep -c '^set ' "$SNAPCTL_LOG")" "0" "Q1: $h with nothing to seed writes nothing"
+done
+reset_state; run_hook install
+assert_eq "$(grep -c '^set mqtt.name' "$SNAPCTL_LOG")" "0" "Q2: mqtt.name is not seeded (its default is unset)"
+assert_eq "$(grep -c ': Setting ' "$LOGGER_LOG")" "4" "Q2: a new install logs the four keys it sets"
+assert_eq "$(grep -c ': Testing ' "$LOGGER_LOG")" "0" "Q2: and no «Testing» line"
+reset_state mqtt.name=; run_hook post-refresh; run_hook configure; assert_status "$?" 0 "Q3: an install that holds the old empty mqtt.name still passes configure"
+assert_eq "$(awk '/^sanitize_config/ { s = NR } /^test_default_config/ { n++; t = NR } END { print n ":" (t > s) }' "$ROOT/src/hooks/post-refresh")" "1:1" "Q4: post-refresh seeds once, after sanitize_config"
 # D2: snap confinement denies chmod on SNAP_DATA and SNAP_COMMON themselves (cabin Pi, rev 1129: «operation="chmod"
 # profile="snap.zwave-js-ui.hook.post-refresh" ... denied_mask="w"»), so the hooks make their DIRECT children owner-only:
 # never the two dirs, never recursive, never through a symlink, never failing the hook.
