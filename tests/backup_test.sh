@@ -345,6 +345,33 @@ _rc=0; [[ "$o" != *"store browser"* ]] || _rc=1; assert_status "$_rc" 0 "R6: no 
 assert_contains "$(usage)" "3D (three days ago)" "R7: usage documents <time>"
 rm -rf "$t9c" "$t9d"
 
+# W-2 D10: a failed restore leaves no empty folder
+t11="$(mktemp -d "$ROOT/tests/.tmp.XXXXXX")"; t11c="$t11/common"; t11d="$t11/data"; mkdir -p "$t11c" "$t11d"
+printf '#!/bin/sh\nfor a; do d="$a"; done\n[ -z "${DUP_PARTIAL:-}" ] || : > "$d/partial"\nexit "${DUP_RC:-0}"\n' > "$t11c/dup.sh"; chmod +x "$t11c/dup.sh"
+t11run() { ( SNAP_COMMON="$t11c" SNAP_DATA="$t11d" DUP_PY="$t11c/dup.sh" SNAPCTL_backup_target='sftp://nas/zui' SNAPCTL_backup_encrypt=false main restore "$@" ) 2>&1; }
+t11enc() { ( ensure_agent() { return 1; }; SNAP_COMMON="$t11c" SNAP_DATA="$t11d" DUP_PY="$t11c/dup.sh" SNAPCTL_backup_target='sftp://nas/zui' SNAPCTL_backup_encrypt_key=F0F0 main restore "$@" ) 2>&1; }
+stamps() { find "$t11d/restored" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l; }
+o="$(DUP_RC=1 t11run)"; assert_status "$?" 1 "R8: failed duplicity rc 1"; assert_contains "$o" "Restore failed (duplicity exited non-zero)." "R8: message"
+assert_eq "$(stamps)" "0" "R8: failed duplicity leaves no restored/<stamp>"
+_rc=0; [ ! -e "$t11d/restored" ] || _rc=1; assert_status "$_rc" 0 "R8: nor the empty restored/ above it"
+o="$(t11enc)"; assert_status "$?" 1 "R9: no agent rc 1"; assert_contains "$o" "Cannot decrypt on this device" "R9: message"
+assert_eq "$(stamps)" "0" "R9: a device that cannot decrypt leaves no restored/<stamp>"
+t11enc --into "$t11/new" >/dev/null; _rc=0; [ ! -e "$t11/new" ] || _rc=1; assert_status "$_rc" 0 "R9: nor the --into folder it would have made"
+mkdir "$t11/mine"; DUP_RC=1 t11run --into "$t11/mine" >/dev/null
+_rc=0; [ -d "$t11/mine" ] || _rc=1; assert_status "$_rc" 0 "R10: an --into folder that existed before is never removed"
+DUP_RC=1 t11run --into "$t11/made" >/dev/null; _rc=0; [ ! -e "$t11/made" ] || _rc=1; assert_status "$_rc" 0 "R10: an --into folder this run made is removed when still empty"
+mkdir -p "$t11d/restored/old"; : > "$t11d/restored/old/f"; DUP_RC=1 t11run >/dev/null
+_rc=0; [ -e "$t11d/restored/old/f" ] || _rc=1; assert_status "$_rc" 0 "R13: restored/ stays when an older restore is in it"
+assert_eq "$(stamps)" "1" "R13: and only the new empty folder is removed"
+rm -rf "$t11d/restored"
+mkdir "$t11/par"; DUP_RC=1 t11run --into "$t11/par/x" >/dev/null
+_rc=0; [ -d "$t11/par" ] || _rc=1; assert_status "$_rc" 0 "R14: the parent of a failed --into folder is never removed"
+_rc=0; [ ! -e "$t11/par/x" ] || _rc=1; assert_status "$_rc" 0 "R14: the --into folder this run made is"
+DUP_RC=1 DUP_PARTIAL=1 t11run >/dev/null; assert_eq "$(stamps)" "1" "R11: a folder with partial files stays for inspection"
+_rc=0; [ -e "$(find "$t11d/restored" -mindepth 1 -maxdepth 1)/partial" ] || _rc=1; assert_status "$_rc" 0 "R11: with its file"
+o="$(t11run --into "$t11/ok")"; assert_status "$?" 0 "R12: a good restore still works"; _rc=0; [ -d "$t11/ok" ] || _rc=1; assert_status "$_rc" 0 "R12: and keeps the folder it made"
+rm -rf "$t11"
+
 # W-4 fix wave 4: the root path (sudo, the 03:00 timer) runs under umask 077, so what backup creates is private
 t9u="$(mktemp -d)"; t9ud="$(mktemp -d)"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "$SNAP_COMMON/dup.argv"\n' > "$t9u/dup.sh"; chmod +x "$t9u/dup.sh"

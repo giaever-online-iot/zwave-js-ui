@@ -667,22 +667,33 @@ main() {
                 dest="$(restore_dest)"
                 [ "$(backup_dir)" = "$SNAP_DATA" ] && default_dest=0
             fi
+            # D10 (W-2): a failed restore leaves no empty folder. The folder is made after the
+            # agent check, and removed again when duplicity fails, only if this run made it and
+            # it is still empty (rmdir refuses a folder with partial files: they stay to be looked at).
+            # With the default destination the then-empty parent restored/ goes too; an --into folder's parent is never touched.
+            local made=1 noenc=0
+            if [ -d "$dest" ]; then
+                made=0
+                ra="$(ls -A "$dest" 2>/dev/null)"
+                [ -z "$ra" ] || { ui_err "$dest is not empty — choose an empty directory"; exit 1; }
+            fi
+            if encryption_args 2>/dev/null | grep -q -- '--no-encryption'; then noenc=1; fi
+            # Decryption needs the staged gpg-agent (see build_restore_cmd).
+            if [ "$noenc" -eq 0 ] && ! ensure_agent; then
+                ui_err "Cannot decrypt on this device. Restore on another machine instead:"
+                ui_print "  duplicity restore $(redact_url "$(cfg target)") <dest-dir>   # with your private key in that machine's keyring" >&2
+                exit 1
+            fi
             mkdir -p "$dest" 2>/dev/null || { ui_err "Cannot create $dest"; exit 1; }
-            ra="$(ls -A "$dest" 2>/dev/null)"
-            [ -z "$ra" ] || { ui_err "$dest is not empty — choose an empty directory"; exit 1; }
-            if encryption_args 2>/dev/null | grep -q -- '--no-encryption'; then
+            if [ "$noenc" -eq 1 ]; then
                 ui_print "Restoring into ${dest} (no encryption)." >&2
             else
-                # Decryption needs the staged gpg-agent (see build_restore_cmd).
-                if ! ensure_agent; then
-                    ui_err "Cannot decrypt on this device. Restore on another machine instead:"
-                    ui_print "  duplicity restore $(redact_url "$(cfg target)") <dest-dir>   # with your private key in that machine's keyring" >&2
-                    exit 1
-                fi
                 ui_print "Restoring into ${dest}; you may be prompted for your GPG key passphrase." >&2
             fi
             # shellcheck disable=SC2294
             if ! eval "$(build_restore_cmd "$dest" "$rtime")"; then
+                if [ "$made" -eq 1 ]; then rmdir "$dest" 2>/dev/null || true; fi
+                if [ "$made" -eq 1 ] && [ -z "$into" ]; then rmdir "${dest%/*}" 2>/dev/null || true; fi
                 ui_err "Restore failed (duplicity exited non-zero)."
                 exit 1
             fi
