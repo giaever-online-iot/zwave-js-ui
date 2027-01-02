@@ -131,7 +131,7 @@ Known settings: `zwave-js-ui.help` (common) or `sudo zwave-js-ui.ui` → Setting
   sudo chmod 700 /var/snap/zwave-js-ui/[0-9]*/
   ```
 
-- Backend passwords and keys do not go in `backup.target`. Store them root-only with `sudo zwave-js-ui.backup set-credential BACKEND_PASSWORD` (or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL`) and remove one with `sudo zwave-js-ui.backup unset-credential <NAME>`. A password is never in the URL: `snap set` refuses a target that has one, and a password already in your target is moved to the credentials file at refresh.
+- Backend passwords and keys do not go in `backup.target`. Store them root-only with `sudo zwave-js-ui.backup set-credential BACKEND_PASSWORD` (or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL`) and remove one with `sudo zwave-js-ui.backup unset-credential <NAME>`. A password is never in the URL: `snap set` refuses a target when it can tell there is a password in it, and a password already in your target is moved to the credentials file at refresh. A password that was typed with an unencoded `/`, `?` or `#` cannot be moved (nobody can tell where it ends, and such a target never worked): the refresh removes that target and says so in the journal; set it again without the password. Every command that shows the target, `zwave-js-ui.help` included, hides what stands before its last `@` (only the root-only edit field in `zwave-js-ui.ui` shows it whole).
 
 ## Interfaces
 

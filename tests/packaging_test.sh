@@ -18,8 +18,11 @@ assert_contains "$(cat "$R")" "sudo zwave-js-ui.enable" "C1: README getting star
 assert_not_contains "$(cat "$R")" "not strictly required" "C3: README no longer calls plugs optional"; assert_contains "$(cat "$R")" "refuses to start" "C3: README says required"
 assert_not_contains "$(cat "$C")" "22.20.0" "B2: no stale Node literal"
 assert_not_contains "$(cat "$C")" '`pre-refresh` — runs `test_device_priority_dir`' "B2: hooks attributed correctly"
+_rc=0; [ ! -e "$ROOT/src/hooks/pre-refresh" ] || _rc=1; assert_status "$_rc" 0 "W-2 D1: no pre-refresh hook"
+assert_not_contains "$(cat "$C")" '`pre-refresh` —' "W-2 D1: CLAUDE.md lists no pre-refresh hook"
 assert_contains "$(cat "$C")" "daemon_config_digest" "CLAUDE.md documents the digest gate"
 assert_eq "$(yq '.apps.backup-timer.timer' "$Y")" "03:00" "D8: backup timer at 03:00"
+assert_eq "$(grep -c "runs daily at $(yq '.apps.backup-timer.timer' "$Y") " "$ROOT/src/bin/backup")" "1" "W-2 D11: backup status names the time the timer in snapcraft.yaml has"
 for _c in enable disable restart exec ui logs backup help; do assert_contains "$(cat "$R")" "zwave-js-ui.$_c" "C23: README lists zwave-js-ui.$_c"; done
 assert_contains "$(cat "$R")" "gpg-public-keys" "D15: README documents gpg-public-keys"
 assert_contains "$(cat "$R")" 'snap unset zwave-js-ui <key>' "C23: README explains unset"
@@ -28,6 +31,15 @@ for _t in integation "full-fledge " "MQTT apis" "«" "Z-wave"; do assert_not_con
 assert_contains "$(cat "$C")" "03:00" "CLAUDE.md: timer time"
 assert_contains "$(cat "$C")" "restored/" "CLAUDE.md: restore destination"
 assert_contains "$(cat "$C")" "unknown_config_keys" "CLAUDE.md: unknown keys"
+# W-2 K15: no commented-out code, no unused build variable in snapcraft.yaml
+assert_eq "$(grep -cE 'DEBUG_BUILD|\.yarn|#cat |Add extra debugging|exclusions below' "$Y")" "0" "K15: dead lines gone from snapcraft.yaml"
+assert_eq "$(yq '.parts.zwave-js-ui.build-environment // "none"' "$Y")" "none" "K15: the zwave-js-ui part sets no build variable"
+assert_eq "$(yq '.parts.zwave-js-ui.override-build' "$Y" | grep -c '^ *#')" "0" "K15: its build script holds no comment lines"
+assert_eq "$(yq '.parts.zwave-js-ui.override-build' "$Y" | grep -c 'craftctl default')" "1" "K15: and still runs the npm plugin"
+assert_eq "$(yq '.layout | keys | join(" ")' "$Y")" "/usr/local/share/.cache/npm /usr/share/iproute2" "K15: the two layouts are unchanged"
+# W-2 docs: CLAUDE.md names the shared helpers and no removed one
+for _p in export_or_unset https_on backup_target_pw_kind redact_url nav_edit_value; do assert_contains "$(cat "$C")" "$_p" "W-2: CLAUDE.md names $_p"; done
+for _p in ZWAVE_JS_CONF BACKUP_TARGET_PW_RE "seeds again"; do assert_not_contains "$(cat "$C")" "$_p" "W-2: CLAUDE.md no longer names $_p"; done
 RJ="$ROOT/renovate.json"
 assert_contains "$(yq -p json '.extends[]' "$RJ")" "helpers:pinGitHubActionDigests" "D12: pin preset"
 ga="$(yq -p json -o json -I0 '.packageRules[] | select(.matchManagers[0] == "github-actions")' "$RJ")"

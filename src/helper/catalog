@@ -42,10 +42,33 @@ catalog_field() {   # <key> <n> -> field n (1 key 2 type 3 default 4 description
 }
 catalog_keys_for() { settings_catalog | awk -F'\t' -v a="$1" '$6==a { print $1 }'; }   # keys with that applies
 
-# A password in a URL's authority (scheme://user:PASSWORD@host…). W-4 D7/D8.
-BACKUP_TARGET_PW_RE='^[A-Za-z][A-Za-z0-9+.-]*://[^/@]*:[^/@]+@'
+# W-2 D9: the one rule for "this backup target holds a password". validate_config refuses both
+# kinds; migrate_backup_password moves only "userinfo" (python can decode it); sanitize_config
+# names "cut" in its log line. rclone://remote:path is no host and never holds one.
+backup_target_pw_kind() {   # <target> -> prints "userinfo" (a password in the user info, as urllib's .password),
+	# "cut" (a password cut short by an unencoded /, ? or #: duplicity refuses such a target) or nothing.
+	local t="$1" scheme rest auth host port
+	[[ "$t" =~ ^([A-Za-z][A-Za-z0-9+.-]*)://(.*)$ ]] || return 0
+	scheme="${BASH_REMATCH[1],,}"; rest="${BASH_REMATCH[2]}"
+	[ "$scheme" != rclone ] || return 0          # rclone://remote:path is no host (F3)
+	auth="${rest%%[/?#]*}"                       # the authority: up to the first /, ? or #
+	# Part 1: user info (before the authority's last @) with ":" and at least one character after it.
+	if [[ "$auth" == *@* ]] && [[ "${auth%@*}" == *:?* ]]; then echo userinfo; return 0; fi
+	# Part 2: an @ after the authority, and a "port" that is not a number.
+	[[ "${rest#"$auth"}" == *@* ]] || return 0
+	# duplicity's own exception: rsync targets ending in ::module
+	if [[ "$scheme" == *rsync* ]] && [[ "$t" =~ ::[^:]*$ ]]; then return 0; fi
+	host="${auth##*@}"
+	if [[ "$host" == \[*\]* ]]; then host="${host#*\]}"; fi   # a leading [IPv6]
+	[[ "$host" == *:* ]] || return 0
+	port="${host#*:}"
+	if [ -z "$port" ]; then   # «u:» and then # or ?: a password that starts with it. «host:/path» is a usable target
+		case "${rest#"$auth"}" in [?#]*) echo cut ;; esac
+	elif ! [[ "$port" =~ ^[0-9]+$ ]]; then echo cut; fi
+	return 0
+}
 
-validate_config() {   # <key> <value> -> rc 0 valid; rc 1 + "!! key must be <rule>, got v" on stderr
+validate_config() {   # <key> <value> -> rc 0 valid; rc 1 + "!! key must be <rule>, got v" on stderr (needs redact_url from helper/functions)
 	local key="$1" val="$2" type
 	[ -n "$val" ] || return 0
 	type="$(catalog_field "$key" 2)"
@@ -65,13 +88,11 @@ validate_config() {   # <key> <value> -> rc 0 valid; rc 1 + "!! key must be <rul
 		backup.target)
 			# W-4 D7: a password in the authority is refused, and the value is never echoed
 			# (snap set errors stay in snapd's change log).
-			if [[ "$val" =~ $BACKUP_TARGET_PW_RE ]]; then
+			if [ -n "$(backup_target_pw_kind "$val")" ]; then
 				echo "!! $key must not contain a password — set the URL without it and store the password with: sudo ${SNAP_NAME:-zwave-js-ui}.backup set-credential BACKEND_PASSWORD" >&2
 				return 1
 			fi
-			local shown="$val"
-			case "$val" in *@*) shown="<redacted>@${val##*@}" ;; esac
-			[[ "$val" =~ ^[A-Za-z][A-Za-z0-9+.-]*://.+ ]] || { echo "!! $key must be a duplicity URL like sftp://user@nas/zui, s3://bucket/path or file:///mnt/usb/zui, got $shown" >&2; return 1; }
+			[[ "$val" =~ ^[A-Za-z][A-Za-z0-9+.-]*://.+ ]] || { echo "!! $key must be a duplicity URL like sftp://user@nas/zui, s3://bucket/path or file:///mnt/usb/zui, got $(redact_url "$val")" >&2; return 1; }
 			;;
 		backup.dir)
 			case "$val" in /*) ;; *) echo "!! $key must be an absolute path, got $val" >&2; return 1 ;; esac
@@ -99,10 +120,16 @@ validate_cross_config() {   # [key value] -> rc 0 ok; rc 1 + "!! ..." on stderr.
 sanitize_config() {   # unset every stored value validate_config rejects (needs lprint from helper/functions)
 	# post-refresh: values an older hook accepted must not fail configure inside the refresh
 	# change (snapd would undo the refresh). Never prints the value: secret keys included.
-	local key
+	local key val
 	for key in $(catalog_keys); do
-		validate_config "$key" "$(snapctl get "$key" 2>/dev/null)" 2>/dev/null && continue
-		snapctl unset "$key" && lprint "$key: removed invalid value; the default applies"
+		val="$(snapctl get "$key" 2>/dev/null)"
+		validate_config "$key" "$val" 2>/dev/null && continue
+		if [ "$key" = backup.target ] && [ "$(backup_target_pw_kind "$val")" = cut ]; then
+			# W-2 D9: nobody can tell where this password ends, so it cannot be moved
+			snapctl unset "$key" && lprint "$key: removed. Its password held an unencoded /, ? or #, so it never worked. Set the target again without the password and store the password with: sudo ${SNAP_NAME:-zwave-js-ui}.backup set-credential BACKEND_PASSWORD"
+		else
+			snapctl unset "$key" && lprint "$key: removed invalid value; the default applies"
+		fi
 	done
 	if ! validate_cross_config 2>/dev/null; then
 		snapctl unset session.cookie-secure && lprint "session.cookie-secure: removed (needs server.ssl=true)"
@@ -133,7 +160,7 @@ migrate_backup_password() {   # post-refresh, BEFORE sanitize_config (D7 would m
 	# stderr goes to /dev/null: a traceback could quote the input line.
 	local target out rc
 	target="$(snapctl get backup.target 2>/dev/null)"
-	[[ "$target" =~ $BACKUP_TARGET_PW_RE ]] || return 0
+	[ "$(backup_target_pw_kind "$target")" = userinfo ] || return 0
 	out="$(printf '%s\n' "$target" | "$SNAP/usr/bin/python3" -I -c "$BACKUP_PW_SPLIT_PY" 2>/dev/null)"
 	rc=$?
 	if [ "$rc" -eq 0 ] && [ "$out" != "${out#*$'\n'}" ] \
@@ -158,7 +185,7 @@ unknown_config_keys() {   # stored snap config keys the catalog does not know, o
 	while IFS= read -r k; do
 		[ -n "$k" ] || continue
 		grep -qxF -- "$k" <<<"$known" || printf '%s\n' "$k"
-	done < <(snapctl get -d $(cut -d. -f1 <<<"$known" | sort -u) 2>/dev/null | yq -p=json '.. | select(tag != "!!map" and (parent | tag) == "!!map") | path | join(".")' 2>/dev/null || true)
+	done < <(snapctl get -d $(cut -d. -f1 <<<"$known" | awk '!seen[$0]++') 2>/dev/null | yq -p=json '.. | select(tag != "!!map" and (parent | tag) == "!!map") | path | join(".")' 2>/dev/null || true)
 	return 0
 }
 

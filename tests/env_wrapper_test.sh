@@ -13,15 +13,27 @@ export PATH="$HERE/fixtures/bin:$PATH"     # snapctl exec-stub on PATH
 # env-wrapper sets env from snapctl then exec's its argument; run `env` to observe.
 run_wrapper() { bash "$ROOT/src/helper/env-wrapper" env 2>/dev/null; }
 
-# serial port present -> ZWAVE_PORT exported
-out="$(SNAPCTL_zwave_serial_port=/dev/ttyACM0 run_wrapper)"
-assert_contains "$out" "ZWAVE_PORT=/dev/ttyACM0" "serial-port -> ZWAVE_PORT"
-# a security key present -> KEY_* exported
-out="$(SNAPCTL_zwave_s2_unauthenticated=DEADBEEF run_wrapper)"
-assert_contains "$out" "KEY_S2_Unauthenticated=DEADBEEF" "s2-unauthenticated -> KEY_S2_Unauthenticated"
-# empty -> NOT exported (no blank override)
-out="$(run_wrapper)"
-case "$out" in *$'\n'ZWAVE_PORT=*|ZWAVE_PORT=*) FAIL=$((FAIL+1)); echo "FAIL: empty serial-port exported ZWAVE_PORT" >&2 ;; *) PASS=$((PASS+1)) ;; esac
+# Read ONE variable of the app's environment, so a failing test prints one line, never the
+# whole environment (it can hold a secret).
+wvar() { run_wrapper | sed -n "s/^$1=//p"; }        # its value; empty when it is not exported
+whas() { run_wrapper | grep -c "^$1="; }            # 1 when exported, 0 when not
+
+assert_eq "$(SNAPCTL_zwave_serial_port=/dev/ttyACM0 wvar ZWAVE_PORT)" "/dev/ttyACM0" "serial-port -> ZWAVE_PORT"
+assert_eq "$(SNAPCTL_zwave_s2_unauthenticated=DEADBEEF wvar KEY_S2_Unauthenticated)" "DEADBEEF" "s2-unauthenticated -> KEY_S2_Unauthenticated"
+assert_eq "$(unset ZWAVE_PORT; whas ZWAVE_PORT)" "0" "empty serial-port -> ZWAVE_PORT not exported (no blank override)"
+# K5: the four exports no test read (mutations M4a, M4b, M4e, M4f passed all 29 tests)
+assert_eq "$(SNAPCTL_timezone=Europe/Oslo wvar TZ)" "Europe/Oslo" "V1: timezone -> TZ"
+assert_eq "$(unset TZ; whas TZ)" "0" "V1: timezone unset -> no TZ (host time)"
+assert_eq "$(SNAPCTL_mqtt_name=zwave wvar MQTT_NAME)" "zwave" "V2: mqtt.name -> MQTT_NAME"
+assert_eq "$(whas MQTT_NAME)" "0" "V2: mqtt.name unset -> no MQTT_NAME"
+assert_eq "$(SNAPCTL_server_ssl=true wvar HTTPS)" "true" "V3: server.ssl=true -> HTTPS=true"
+assert_eq "$(SNAPCTL_server_ssl=false whas HTTPS)" "0" "V3: server.ssl=false -> no HTTPS"
+assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=true whas HTTPS)" "0" "V3: force-disabled -> no HTTPS"
+assert_eq "$(SNAPCTL_server_force_disable_ssl=true wvar FORCE_DISABLE_SSL)" "true" "V4: force-disable-ssl=true -> FORCE_DISABLE_SSL=true"
+assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=false whas FORCE_DISABLE_SSL)" "0" "V4: force-disable-ssl=false -> no FORCE_DISABLE_SSL"
+assert_eq "$(SNAPCTL_server_host=10.0.0.7 wvar HOST)" "10.0.0.7" "V5: server.host -> HOST"
+assert_eq "$(SNAPCTL_server_port=8092 wvar PORT)" "8092" "V5: server.port -> PORT"
+
 
 # config digest: recorded at every daemon start, 0600, no config values, daemon keys only
 DF="$SNAP_COMMON/.daemon-config.sha256"
@@ -40,8 +52,7 @@ d7="$(cat "$DF")"; SNAPCTL_server_host=10.0.0.8 run_wrapper >/dev/null
 _rc=0; [ "$(cat "$DF")" != "$d7" ] || _rc=1; assert_status "$_rc" 0 "E3: daemon key change -> new digest"
 SNAPCTL_server_host=10.0.0.7 SNAPCTL_backup_target=file:///x run_wrapper >/dev/null
 assert_eq "$(cat "$DF")" "$d7" "E3: backup-only key does not change the digest"
-out="$(SNAP_COMMON=/nonexistent/no-such-dir run_wrapper)"
-assert_contains "$out" "HOST=" "E4: unwritable SNAP_COMMON still execs the app"
+assert_eq "$(SNAP_COMMON=/nonexistent/no-such-dir whas HOST)" "1" "E4: unwritable SNAP_COMMON still execs the app"
 # E5: a digest computation that yields nothing must not clobber the recorded digest
 mkdir -p "$SNAP_DATA/nosha"; printf '#!/bin/sh\ncat >/dev/null; exit 1\n' > "$SNAP_DATA/nosha/sha256sum"; chmod +x "$SNAP_DATA/nosha/sha256sum"
 SNAPCTL_server_host=10.0.0.7 run_wrapper >/dev/null; before="$(cat "$DF")"
@@ -51,13 +62,30 @@ assert_eq "$(grep -cxF "Could not record the config digest in $DF" <<<"$out")" "
 assert_eq "$(grep -cx 'HOST=10.0.0.9' <<<"$out")" "1" "E5: still execs the app"
 _rc=0; [ ! -e "$DF.tmp" ] || _rc=1; assert_status "$_rc" 0 "E5: no temp file left behind"
 unset DAEMONIZED
-assert_not_contains "$(run_wrapper)" "SESSION_SECRET=" "unset secret -> not exported"
-assert_contains "$(SNAPCTL_session_secret=abc run_wrapper)" "SESSION_SECRET=abc" "set secret -> exported"
-assert_contains "$(SNAPCTL_server_ssl=true run_wrapper)" "USE_SECURE_COOKIE=true" "E6: unset cookie-secure follows HTTPS"
-assert_not_contains "$(SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=false run_wrapper)" "USE_SECURE_COOKIE" "E7: explicit false opts out"
-assert_contains "$(SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=true run_wrapper)" "USE_SECURE_COOKIE=true" "E7: explicit true kept"
-assert_not_contains "$(SNAPCTL_server_ssl=false run_wrapper)" "USE_SECURE_COOKIE" "E8: no HTTPS -> no secure cookie"
-assert_not_contains "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=true run_wrapper)" "USE_SECURE_COOKIE" "E9: force-disabled HTTPS -> no secure cookie"
+assert_eq "$(whas SESSION_SECRET)" "0" "unset secret -> not exported"
+assert_eq "$(SNAPCTL_session_secret=abc wvar SESSION_SECRET)" "abc" "set secret -> exported"
+assert_eq "$(SNAPCTL_server_ssl=true wvar USE_SECURE_COOKIE)" "true" "E6: unset cookie-secure follows HTTPS"
+assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=false whas USE_SECURE_COOKIE)" "0" "E7: explicit false opts out"
+assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=true wvar USE_SECURE_COOKIE)" "true" "E7: explicit true kept"
+assert_eq "$(SNAPCTL_server_ssl=false whas USE_SECURE_COOKIE)" "0" "E8: no HTTPS -> no secure cookie"
+assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=true whas USE_SECURE_COOKIE)" "0" "E9: force-disabled HTTPS -> no secure cookie"
+# Review focus 3: the SSL and cookie variables are never taken from the caller's environment
+for v in HTTPS USE_SECURE_COOKIE FORCE_DISABLE_SSL; do
+    assert_eq "$(export "$v=true"; SNAPCTL_server_ssl=false whas "$v")" "0" "X5: inherited $v=true does not reach the app while HTTPS is off"
+done
+assert_eq "$(export USE_SECURE_COOKIE=true; SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=false whas USE_SECURE_COOKIE)" "0" "X5: inherited USE_SECURE_COOKIE=true is dropped while HTTPS is on and cookie-secure is false"
+assert_eq "$(export FORCE_DISABLE_SSL=true; SNAPCTL_server_ssl=true whas FORCE_DISABLE_SSL)" "0" "X5: inherited FORCE_DISABLE_SSL=true is dropped while HTTPS is on"
+# W-2 D3: a key with no value removes its variable, also one the caller's environment brought along
+for v in ZWAVE_PORT KEY_S2_Unauthenticated KEY_S2_Authenticated KEY_S2_AccessControl KEY_LR_S2_Authenticated KEY_LR_S2_AccessControl KEY_S0_Legacy TZ MQTT_NAME SESSION_SECRET; do
+    assert_eq "$(export "$v=inherited"; whas "$v")" "0" "X1: inherited $v does not reach the app while its snap key is unset"
+done
+assert_eq "$(export TZ=inherited; SNAPCTL_timezone=Europe/Oslo wvar TZ)" "Europe/Oslo" "X2: a set snap key wins over an inherited value"
+# W-2 D2: SERVER_SSL was exported next to HTTPS; the app reads only HTTPS
+assert_eq "$(SNAPCTL_server_ssl=true whas SERVER_SSL)" "0" "X3: SERVER_SSL is not exported"
+assert_eq "$(export SERVER_SSL=inherited; whas SERVER_SSL)" "0" "X3: an inherited SERVER_SSL does not reach the app"
+# W-2 K2: a command named npm is exec'd like any other (the old branch cd'ed to a folder that does not exist)
+mkdir -p "$LD/bin"; printf '#!/bin/sh\necho "npm-ran $*"\n' > "$LD/bin/npm"; chmod +x "$LD/bin/npm"
+assert_eq "$(bash "$ROOT/src/helper/env-wrapper" "$LD/bin/npm" run x 2>/dev/null)" "npm-ran run x" "X4: a command named npm is exec'd as it is"
 # D3: the daemon and exec write owner-only files
 out="$( umask 022; bash "$ROOT/src/helper/env-wrapper" bash -c umask 2>/dev/null )"
 assert_eq "$out" "0077" "U1: exec'd command runs under umask 077"

@@ -5,7 +5,28 @@ source "$SNAP/helper/functions"
 source "$SNAP/helper/ui"
 source "$SNAP/helper/catalog"
 
-# --- section stubs (replaced in Tasks 2-5) ---
+nav_shown() {                  # $1 key, $2 value -> what the navigator may display: secrets hidden, a backup target redacted
+    if catalog_is_secret "$1" && [ -n "$2" ]; then printf '(hidden)'
+    elif [ "$1" = backup.target ]; then redact_url "$2"
+    else printf '%s' "$2"; fi
+}
+
+nav_edit_value() {             # $1 label, $2 type (bool | secret | anything else), $3 current value -> the new value;
+                               # rc 2 when cancelled. An edit starts from the current value; a secret is never pre-filled.
+    case "$2" in
+        bool)   ui_choose --selected "$3" "$1 =" "" "true" "false" ;;
+        secret) ui_input --password "$1 = " ;;
+        *)      ui_input --value "$3" "$1 = " ;;
+    esac
+}
+
+nav_offer_restart() {          # after a change the daemon reads at start: offer the restart, or say when it applies
+    case "$(service_state)" in
+        *" active") if ui_confirm "Restart $SNAP_NAME to apply?"; then "${NAV_BIN:-$SNAP/bin}/restart"; fi ;;
+        *) ui_print "Takes effect when the service starts." ;;
+    esac
+}
+
 nav_settings() {               # browse the catalog; edit via snapctl (nav_set_apply validates + re-seeds + offers restart,
                                # because snapd skips the configure hook for in-app snapctl writes)
     local choice key type def desc cur raw act new
@@ -14,27 +35,19 @@ nav_settings() {               # browse the catalog; edit via snapctl (nav_set_a
         # build the key list with current values inline (Back first; pick one with the arrow keys)
         local items=() k v
         while IFS= read -r k; do
-            v="$(snapctl get "$k" 2>/dev/null)"; catalog_is_secret "$k" && [ -n "$v" ] && v="(hidden)"
+            v="$(nav_shown "$k" "$(snapctl get "$k" 2>/dev/null)")"
             items+=("$k = ${v:-(unset)}")
         done < <(catalog_keys)
         choice="$(ui_choose "Setting" "" "← Back" "${items[@]}")" || return
         [ "$choice" = "← Back" ] && return
         key="${choice%% = *}"
         type="$(catalog_field "$key" 2)"; def="$(catalog_field "$key" 3)"; desc="$(catalog_field "$key" 4)"
-        cur="$(snapctl get "$key" 2>/dev/null)"; raw="$cur"; catalog_is_secret "$key" && [ -n "$cur" ] && cur="(hidden)"
+        raw="$(snapctl get "$key" 2>/dev/null)"; cur="$(nav_shown "$key" "$raw")"   # raw: the edit pre-fill (root only)
         ui_kv "key" "$key" "current" "${cur:-(unset)}" "default" "$def" "type" "$type" "description" "$desc"
         act="$(ui_choose "Action for $key" "" "← Back" "Edit" "Reset to default")" || continue
         case "$act" in
             Edit)
-                if [ "$type" = bool ]; then
-                    new="$(ui_choose --selected "$raw" "$key =" "" "true" "false")" || continue
-                else
-                    if catalog_is_secret "$key"; then
-                        new="$(ui_input --password "$key = ")" || continue
-                    else
-                        new="$(ui_input --value "$raw" "$key = ")" || continue
-                    fi
-                fi
+                new="$(nav_edit_value "$key" "$type" "$raw")" || continue
                 nav_set_apply "$key" "$new" set ;;
             "Reset to default") nav_set_apply "$key" "" unset ;;
             *) : ;;
@@ -60,8 +73,7 @@ nav_set_apply() {              # $1 key, $2 value, $3 set|unset. snapd commits i
             return
         fi
         snapctl set "$key=$val" || { ui_err "snapctl could not set $key"; ui_pause; return; }
-        shown="$val"; catalog_is_secret "$key" && shown="(hidden)"
-        ui_ok "$key set to $shown"
+        ui_ok "$key set to $(nav_shown "$key" "$val")"
     else
         local raw; raw="$(snapctl get "$key" 2>/dev/null)"   # restored if the reset breaks a cross-key rule
         snapctl unset "$key" || { ui_err "snapctl could not unset $key"; ui_pause; return; }
@@ -73,19 +85,14 @@ nav_set_apply() {              # $1 key, $2 value, $3 set|unset. snapd commits i
             ui_pause
             return
         fi
-        shown="$(snapctl get "$key" 2>/dev/null)"
-        catalog_is_secret "$key" && [ -n "$shown" ] && shown="(hidden)"
+        shown="$(nav_shown "$key" "$(snapctl get "$key" 2>/dev/null)")"
         # Nothing stored: the default applies at run time (backup.retention, …) — show it.
         [ -n "$shown" ] || shown="$(catalog_field "$key" 3)"
         ui_ok "$key reset to default: ${shown:-(unset)}"
     fi
     applies="$(catalog_field "$key" 6)"
     case "$applies" in
-        daemon)
-            case "$(service_state)" in
-                *" active") if ui_confirm "Restart $SNAP_NAME to apply?"; then "${NAV_BIN:-$SNAP/bin}/restart"; fi ;;
-                *) ui_print "Takes effect when the service starts." ;;
-            esac ;;
+        daemon) nav_offer_restart ;;
         backup) ui_print "Used by the next backup run." ;;
     esac
     ui_pause
@@ -188,17 +195,12 @@ mqtt.password	secret"
         [ "$choice" = "← Back" ] && return
         path="${choice%% = *}"
         type="$(printf '%s\n' "$fields" | awk -F'\t' -v k="$path" '$1==k{print $2}')"
-        if [ "$type" = bool ]; then new="$(ui_choose "$path =" "" "true" "false")" || continue
-        elif [ "$type" = secret ]; then new="$(ui_input --password "$path = ")" || continue
-        else new="$(ui_input "$path = ")" || continue; fi
+        cur=""; [ "$type" = secret ] || cur="$(mqtt_get "$path")"     # the password is never read for the edit
+        new="$(nav_edit_value "$path" "$type" "$cur")" || continue
         if mqtt_set "$path" "$new" "$type"; then
             local shown="$new"; [ "$type" = secret ] && [ -n "$new" ] && shown="(hidden)"
             ui_ok "$path set to $shown"
-            if [ "$running" = 1 ]; then
-                if ui_confirm "Restart $SNAP_NAME to apply?"; then "${NAV_BIN:-$SNAP/bin}/restart"; fi
-            else
-                ui_print "Takes effect when the service starts."
-            fi
+            nav_offer_restart
         else
             ui_err "Could not write $path — settings.json unchanged"
         fi

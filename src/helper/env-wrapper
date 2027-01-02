@@ -11,59 +11,38 @@ plugs_connected || exit 1
 HOST=$(snapctl get server.host); export HOST
 PORT=$(snapctl get server.port); export PORT
 
-SERVER_SSL=$(snapctl get server.ssl); export SERVER_SSL
-export HTTPS="${SERVER_SSL}"
-
-FORCE_DISABLE_SSL=$(snapctl get server.force-disable-ssl); export FORCE_DISABLE_SSL
-
-if [ "${FORCE_DISABLE_SSL}" != true ]; then
-    unset FORCE_DISABLE_SSL
+# HTTPS, its force-disable switch and the secure cookie. None of the four below is taken from
+# the caller's environment. session.cookie-secure unset = follow the effective HTTPS; only an
+# explicit false opts out.
+unset HTTPS FORCE_DISABLE_SSL USE_SECURE_COOKIE SERVER_SSL
+if [ "$(snapctl get server.force-disable-ssl)" = true ]; then
+    export FORCE_DISABLE_SSL=true
+fi
+if https_on; then
+    export HTTPS=true
+    COOKIE_CFG=$(snapctl get session.cookie-secure)
+    if [ "${COOKIE_CFG}" = true ] || [ -z "${COOKIE_CFG}" ]; then
+        export USE_SECURE_COOKIE=true
+    fi
+    unset COOKIE_CFG
 fi
 
-# session.cookie-secure unset = follow the effective HTTPS; only an explicit false opts out.
-COOKIE_CFG=$(snapctl get session.cookie-secure)
-
-if [ "${HTTPS}" != true ] || [ "${FORCE_DISABLE_SSL}" == true ]; then
-    unset HTTPS
-    unset SERVER_SSL
-    unset USE_SECURE_COOKIE
-elif [ "${COOKIE_CFG}" = true ] || [ -z "${COOKIE_CFG}" ]; then
-    export USE_SECURE_COOKIE=true
-else
-    unset USE_SECURE_COOKIE
-fi
-unset COOKIE_CFG
-
-SESSION_SECRET=$(snapctl get session.secret)
-if [ -n "${SESSION_SECRET}" ]; then
-    export SESSION_SECRET
-else
-    unset SESSION_SECRET
-fi
-
-MQTT_NAME=$(snapctl get mqtt.name); export MQTT_NAME
-
-if [ -z "${MQTT_NAME}" ]; then
-    unset MQTT_NAME
-fi
-
-# zwave.* (advanced snap config) -> ZUI env vars. Omit when empty so an unset
-# snap key never force-blanks a value configured elsewhere (the MQTT_NAME pattern).
-zwave_env() {                  # $1 snap key, $2 env var name
+# Settings the app takes only when they are set (W-2 D3): exported when the snap key has a
+# value, removed when it has none, also a value the caller's environment brought along.
+export_or_unset() {            # $1 snap key, $2 env var name
     local v; v="$(snapctl get "$1")"
-    [ -n "$v" ] && export "$2"="$v"
+    if [ -n "$v" ]; then export "$2=$v"; else unset "$2"; fi
 }
-zwave_env zwave.serial-port            ZWAVE_PORT
-zwave_env zwave.s2-unauthenticated     KEY_S2_Unauthenticated
-zwave_env zwave.s2-authenticated       KEY_S2_Authenticated
-zwave_env zwave.s2-access-control      KEY_S2_AccessControl
-zwave_env zwave.s2-lr-authenticated    KEY_LR_S2_Authenticated
-zwave_env zwave.s2-lr-access-control   KEY_LR_S2_AccessControl
-zwave_env zwave.s0-legacy              KEY_S0_Legacy
-
-if [ -n "$(snapctl get timezone)" ]; then
-    TZ=$(snapctl get timezone); export TZ
-fi
+export_or_unset session.secret              SESSION_SECRET
+export_or_unset mqtt.name                   MQTT_NAME
+export_or_unset timezone                    TZ
+export_or_unset zwave.serial-port           ZWAVE_PORT
+export_or_unset zwave.s2-unauthenticated    KEY_S2_Unauthenticated
+export_or_unset zwave.s2-authenticated      KEY_S2_Authenticated
+export_or_unset zwave.s2-access-control     KEY_S2_AccessControl
+export_or_unset zwave.s2-lr-authenticated   KEY_LR_S2_Authenticated
+export_or_unset zwave.s2-lr-access-control  KEY_LR_S2_AccessControl
+export_or_unset zwave.s0-legacy             KEY_S0_Legacy
 
 # W-15 D3: write the logs through <parent>/current, so the absolute paths the rotate library
 # stores in its audit file stay valid in the next revision. Only when current IS this revision.
@@ -97,12 +76,6 @@ if [ "${DAEMONIZED:-0}" = 1 ]; then
     unset DIGEST DIGEST_FILE
 fi
 
-# When chained ahead of `npm`, run it from the app's module dir so its subcommands
-# resolve; otherwise exec the target as-is. Explicit if/then avoids the `A && B || C`
-# pitfall where a failed `cd` would silently fall through to an un-chdir'd exec.
-if [ "$(basename "${1}")" = "npm" ]; then
-    cd "${SNAP}/lib/node_modules/zwave-js-ui" || exit 1
-fi
 # W-4 D3: files ZUI writes outside the data dirs (backup.dir may be removable media) hold
 # the same secrets as settings.json.
 umask 077

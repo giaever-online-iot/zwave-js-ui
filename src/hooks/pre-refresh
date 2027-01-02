@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-
-export DAEMONIZED=1
-source $SNAP/helper/functions
-test_default_config

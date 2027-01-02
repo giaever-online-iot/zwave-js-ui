@@ -169,6 +169,16 @@ assert_eq "$(cat "$ST/server.ssl")" "true" "N18: stored server.ssl is true again
 assert_not_contains "$(cat "$GUM_LOG")" "confirm" "N18: no restart offer"; assert_not_contains "$out" "RAN_restart" "N18: no restart"
 eval "$_prev_snapctl"
 
+# W-2 D9: the navigator shows backup.target redacted (list, current row, "set to"); the edit pre-fill keeps the stored value
+: > "$GUM_LOG"; : > "$SET_LOG"; printf '%s\n' "backup.target" "Edit" "← Back" > "$CQ"; printf 'sftp://u:5678#x@h2\n' > "$INQ"
+out="$(SNAPCTL_backup_target='sftp://u:1234#x@h' UI_ASSUME_TTY=1 GUM_CHOOSE_QUEUE="$CQ" GUM_INPUT_QUEUE="$INQ" nav_settings 2>&1)"
+assert_contains "$(head -n1 "$GUM_LOG")" "backup.target = sftp://<redacted>@h " "N19: the settings list shows the target redacted"
+assert_not_contains "$(head -n1 "$GUM_LOG")" "1234" "N19: no credentials in the list"
+assert_contains "$out" "sftp://<redacted>@h" "N19: the current row is redacted"; assert_not_contains "$out" "1234" "N19: no stored credentials on screen"
+assert_contains "$out" "backup.target set to sftp://<redacted>@h2" "N19: the set-to line is redacted"; assert_not_contains "$out" "5678" "N19: no new credentials on screen"
+assert_contains "$(grep '^input' "$GUM_LOG")" "input --value sftp://u:1234#x@h --header backup.target = " "N19: the edit starts from the stored value (root only)"
+assert_contains "$(cat "$SET_LOG")" "set backup.target=sftp://u:5678#x@h2" "N19: what was typed is what is stored"
+
 # session.secret value is masked in the success banner (not leaked)
 # Re-source src/bin/ui to clear any spy overrides left by prior tests
 # shellcheck source=/dev/null
@@ -237,6 +247,21 @@ assert_contains "$out" "Takes effect when the service starts." "N15: stopped -> 
 out="$(UI_ASSUME_TTY=1 GUM_CONFIRM=1 GUM_CHOOSE_QUEUE="$MQ" GUM_INPUT_QUEUE="$MI" nav_mqtt 2>&1)"
 assert_contains "$out" "Editing settings.json" "N15: warning shown when running"
 assert_contains "$(cat "$GUM_LOG")" "confirm" "N15: restart offered when running"
+
+# W-2 D12: MQTT edits start from the current value, like Settings; the password never does (the yq stub reads "old")
+: > "$GUM_LOG"; printf '%s\n' "mqtt.host" "← Back" > "$MQ"; printf 'broker.local\n' > "$MI"
+UI_ASSUME_TTY=1 GUM_CONFIRM=1 GUM_CHOOSE_QUEUE="$MQ" GUM_INPUT_QUEUE="$MI" nav_mqtt >/dev/null 2>&1
+assert_contains "$(cat "$GUM_LOG")" "input --value old --header mqtt.host = " "N20: mqtt.host edit starts from the current value"
+: > "$GUM_LOG"; printf '%s\n' "mqtt.auth" "true" "← Back" > "$MQ"
+UI_ASSUME_TTY=1 GUM_CONFIRM=1 GUM_CHOOSE_QUEUE="$MQ" nav_mqtt >/dev/null 2>&1
+assert_contains "$(cat "$GUM_LOG")" "choose --selected old " "N20: mqtt.auth edit preselects the current value"
+: > "$GUM_LOG"; printf '%s\n' "mqtt.password" "← Back" > "$MQ"; printf 'newpw\n' > "$MI"
+out="$(UI_ASSUME_TTY=1 GUM_CONFIRM=1 GUM_CHOOSE_QUEUE="$MQ" GUM_INPUT_QUEUE="$MI" nav_mqtt 2>&1)"
+assert_contains "$(grep '^input' "$GUM_LOG")" "input --password --header mqtt.password = " "N21: the password is asked for hidden"
+assert_not_contains "$(grep '^input' "$GUM_LOG")" "--value" "N21: the password edit never pre-fills"
+assert_not_contains "$(grep '^input' "$GUM_LOG")" "old" "N21: the stored password never reaches gum"
+assert_contains "$out" "mqtt.password set to (hidden)" "N21: and is not echoed back"
+assert_not_contains "$out" "newpw" "N21: the new MQTT password is not printed"
 
 # N16: TERM=dumb -> explanation, rc 2
 out="$(TERM=dumb UI_ASSUME_TTY=1 main </dev/null 2>&1)"; st=$?

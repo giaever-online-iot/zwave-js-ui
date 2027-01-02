@@ -79,6 +79,13 @@ assert_contains "$(SNAPCTL_server_ssl='' SNAPCTL_session_cookie_secure='' settin
 assert_contains "$(SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=false settings_rows | grep '^session.cookie-secure')" "session.cookie-secure	false	" "D6: explicit value shown as is"
 assert_contains "$(SNAPCTL_mqtt_name='' settings_rows | grep '^mqtt.name')" "mqtt.name	(unset)	" "D6: other empty keys still (unset)"
 
+# W-2 D9: help runs without sudo, so a stored target never shows its credentials
+row="$(SNAPCTL_backup_target='sftp://u:1234#x@h' settings_rows | grep '^backup.target')"
+assert_contains "$row" "$(printf 'backup.target\tsftp://<redacted>@h\t')" "T1: backup.target is shown redacted"
+assert_not_contains "$row" "1234" "T1: no credentials in help"
+assert_contains "$(SNAPCTL_backup_target='file:///mnt/usb/zui' settings_rows | grep '^backup.target')" "$(printf 'backup.target\tfile:///mnt/usb/zui\t')" "T2: a target without @ is shown as it is"
+assert_contains "$(SNAPCTL_backup_target='' settings_rows | grep '^backup.target')" "$(printf 'backup.target\t(unset)\t')" "T2: unset stays (unset)"
+
 # --- help renders via the width-fit ui_table (stacking lives in the library now) ---
 unset NO_COLOR; export TERM=xterm-256color   # let UI_ASSUME_TTY reach styled
 # shellcheck disable=SC2034
@@ -88,6 +95,11 @@ assert_contains "$mn" "server.host"            "main: narrow styled shows the se
 assert_contains "$mn" "    value: 10.0.0.7"    "main: narrow styled uses the generic stacked form"
 mw="$(export UI_ASSUME_TTY=1 UI_COLS=999; plugs_connected() { :; }; main)"
 assert_contains "$mw" "[table]"                "main: wide styled uses the gum table"
+
+# W-2 K13: help asks snapd for the service state once
+: > "$SNAP_DATA/svc.calls"
+( snapctl() { case "$1" in services) echo x >> "$SNAP_DATA/svc.calls"; printf 'Service  Startup  Current  Notes\nzwave-js-ui.zwave-js-ui  enabled  active  -\n' ;; *) : ;; esac; }; plugs_connected() { :; }; main >/dev/null )
+assert_eq "$(grep -c x "$SNAP_DATA/svc.calls")" "1" "S1: one service-state call per help run"
 
 # D13/D14: state-dependent opening block and sudo-marked rows
 out="$(unset SNAPCTL_server_host; plugs_connected() { :; }; main)"
