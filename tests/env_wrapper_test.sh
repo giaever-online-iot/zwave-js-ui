@@ -73,6 +73,8 @@ assert_eq "$(SNAPCTL_server_ssl=true SNAPCTL_server_force_disable_ssl=true whas 
 for v in HTTPS USE_SECURE_COOKIE FORCE_DISABLE_SSL; do
     assert_eq "$(export "$v=true"; SNAPCTL_server_ssl=false whas "$v")" "0" "X5: inherited $v=true does not reach the app while HTTPS is off"
 done
+assert_eq "$(export USE_SECURE_COOKIE=true; SNAPCTL_server_ssl=true SNAPCTL_session_cookie_secure=false whas USE_SECURE_COOKIE)" "0" "X5: inherited USE_SECURE_COOKIE=true is dropped while HTTPS is on and cookie-secure is false"
+assert_eq "$(export FORCE_DISABLE_SSL=true; SNAPCTL_server_ssl=true whas FORCE_DISABLE_SSL)" "0" "X5: inherited FORCE_DISABLE_SSL=true is dropped while HTTPS is on"
 # W-2 D3: a key with no value removes its variable, also one the caller's environment brought along
 for v in ZWAVE_PORT KEY_S2_Unauthenticated KEY_S2_Authenticated KEY_S2_AccessControl KEY_LR_S2_Authenticated KEY_LR_S2_AccessControl KEY_S0_Legacy TZ MQTT_NAME SESSION_SECRET; do
     assert_eq "$(export "$v=inherited"; whas "$v")" "0" "X1: inherited $v does not reach the app while its snap key is unset"

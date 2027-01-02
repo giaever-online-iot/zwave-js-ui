@@ -261,6 +261,7 @@ assert_contains "$(grep '^input' "$GUM_LOG")" "input --password --header mqtt.pa
 assert_not_contains "$(grep '^input' "$GUM_LOG")" "--value" "N21: the password edit never pre-fills"
 assert_not_contains "$(grep '^input' "$GUM_LOG")" "old" "N21: the stored password never reaches gum"
 assert_contains "$out" "mqtt.password set to (hidden)" "N21: and is not echoed back"
+assert_not_contains "$out" "newpw" "N21: the new MQTT password is not printed"
 
 # N16: TERM=dumb -> explanation, rc 2
 out="$(TERM=dumb UI_ASSUME_TTY=1 main </dev/null 2>&1)"; st=$?

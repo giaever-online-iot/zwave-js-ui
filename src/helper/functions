@@ -247,9 +247,9 @@ function backup_dir {
     echo "${d:-$SNAP_DATA/backups}"
 }
 
-# W-2 D9: the only redaction of a backup target. No @: printed as it is. With one: the scheme://
-# (when it has one), then <redacted>@, then what follows the LAST @. It may hide more than the
-# credentials (an @ in a path or query); it never shows a password.
+# W-2 D9: the only redaction of a backup target. A scheme:// stays, and a target without an @ is
+# printed as it is. It may hide more than the credentials (an @ in a path or query); it never shows
+# a password.
 redact_url() {                 # a backup target safe to show: everything before its LAST @ is hidden (W-2 D9)
     local url="$1" scheme=""
     case "$url" in *@*) ;; *) printf '%s' "$url"; return 0 ;; esac
