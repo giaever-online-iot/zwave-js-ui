@@ -31,6 +31,15 @@ for _t in integation "full-fledge " "MQTT apis" "«" "Z-wave"; do assert_not_con
 assert_contains "$(cat "$C")" "03:00" "CLAUDE.md: timer time"
 assert_contains "$(cat "$C")" "restored/" "CLAUDE.md: restore destination"
 assert_contains "$(cat "$C")" "unknown_config_keys" "CLAUDE.md: unknown keys"
+# W-2 K15: no commented-out code, no unused build variable in snapcraft.yaml
+assert_eq "$(grep -cE 'DEBUG_BUILD|\.yarn|#cat |Add extra debugging|exclusions below' "$Y")" "0" "K15: dead lines gone from snapcraft.yaml"
+assert_eq "$(yq '.parts.zwave-js-ui.build-environment // "none"' "$Y")" "none" "K15: the zwave-js-ui part sets no build variable"
+assert_eq "$(yq '.parts.zwave-js-ui.override-build' "$Y" | grep -c '^ *#')" "0" "K15: its build script holds no comment lines"
+assert_eq "$(yq '.parts.zwave-js-ui.override-build' "$Y" | grep -c 'craftctl default')" "1" "K15: and still runs the npm plugin"
+assert_eq "$(yq '.layout | keys | join(" ")' "$Y")" "/usr/local/share/.cache/npm /usr/share/iproute2" "K15: the two layouts are unchanged"
+# W-2 docs: CLAUDE.md names the shared helpers and no removed one
+for _p in export_or_unset https_on backup_target_pw_kind redact_url nav_edit_value; do assert_contains "$(cat "$C")" "$_p" "W-2: CLAUDE.md names $_p"; done
+for _p in ZWAVE_JS_CONF BACKUP_TARGET_PW_RE "seeds again"; do assert_not_contains "$(cat "$C")" "$_p" "W-2: CLAUDE.md no longer names $_p"; done
 RJ="$ROOT/renovate.json"
 assert_contains "$(yq -p json '.extends[]' "$RJ")" "helpers:pinGitHubActionDigests" "D12: pin preset"
 ga="$(yq -p json -o json -I0 '.packageRules[] | select(.matchManagers[0] == "github-actions")' "$RJ")"

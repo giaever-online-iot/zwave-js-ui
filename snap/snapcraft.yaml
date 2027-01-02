@@ -150,8 +150,6 @@ layout:
   # entries/min while the app polls `ip -o link show`. Bind it to the staged copy.
   /usr/share/iproute2:
     bind: $SNAP/usr/share/iproute2
-  #/usr/local/share/.yarn: ?? Do we need this? Leave until proper testing is OK
-    #symlink: $SNAP/lib/node_modules
 
 slots: # ZUI offers new config dir within data (e.g for code-server snap)
   store-dir:
@@ -163,8 +161,6 @@ slots: # ZUI offers new config dir within data (e.g for code-server snap)
 parts:
   zwave-js-ui:
     after: [dependencies]
-    build-environment:
-      - DEBUG_BUILD: "false"
     build-snaps:
       - yq
     plugin: npm
@@ -178,15 +174,8 @@ parts:
     source: src/node
     override-build: | # shell
       ZUIV="${SNAPCRAFT_PROJECT_VERSION#v}" yq -i '.version=env(ZUIV),.dependencies.zwave-js-ui=env(ZUIV)' -o=j "${CRAFT_PART_BUILD}/package.json"
-      #cat "${CRAFT_PART_BUILD}/package.json"
 
       craftctl default
-
-      #! Add extra debugging
-      # if [ "${DEBUG_BUILD}" == true ]; then
-      #   echo "DEBUG"
-      #   echo "process.on(\"warning\", (warning) => { console.warn(\"Node.js warning: \" + warning.stack);});" >> "${CRAFT_PART_INSTALL}/lib/node_modules/zui-snap/node_modules/.bin/zwave-js-ui"
-      # fi
 
     stage-packages:
       - on armhf:
@@ -275,7 +264,6 @@ parts:
       - -usr/lib/python3/dist-packages/googleapiclient/discovery_cache/documents
       # NOTE: this part has no `source:`, so after editing requirements-duplicity.txt
       # run `snapcraft clean backup-deps` for local incremental rebuilds.
-      # (Dead-weight removal lives in the declarative `stage:` exclusions below.)
 
   gum:
     plugin: go
