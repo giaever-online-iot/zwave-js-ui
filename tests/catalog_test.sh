@@ -166,6 +166,17 @@ for _t in 'ftp://joe@example.com:SENT@host/x' 'rsync://u:SENT@h::mod' 'sftp://u:
     assert_eq "$(k "$_t")" "userinfo" "T8: $_t holds a password"
     out="$(validate_config backup.target "$_t" 2>&1)"; assert_status "$?" 1 "T8: $_t rejected"; assert_not_contains "$out" "SENT" "T8: $_t not echoed"
 done
+# T11 (W-2 D9, the controller's decision after the Task 5 review): an empty "port" and then # or ? is a password that starts with it; host:/path is a usable target
+for _t in 'sftp://u:#SENT@h/x' 'sftp://u:?SENT@h/x' 'sftp://u:#a/b@h/x' 'sftp://joe@nas:#pw@h/x'; do
+    assert_eq "$(k "$_t")" "cut" "T11: $_t is a password that starts with # or ?"
+    out="$(validate_config backup.target "$_t" 2>&1)"; assert_status "$?" 1 "T11: $_t rejected"
+    assert_not_contains "$out" "SENT" "T11: $_t not echoed"
+done
+for _t in 'sftp://joe@nas:/volume1/@home/zui' 'sftp://[fd00::1]:/x@y' 'sftp://u:/SENT@h/x'; do
+    assert_eq "$(k "$_t")" "" "T11: $_t is host:/path, no password"
+    validate_config backup.target "$_t" 2>/dev/null; assert_status "$?" 0 "T11: $_t accepted"
+done
+assert_not_contains "$(redact_url 'sftp://u:/SENT@h/x')" "SENT" "T11: a password starting with / is shown redacted"
 assert_eq "$(k 'u:pw@host/x')$(k 'sftp:/u:pw@h/x')$(k '')" "" "T9: no scheme:// -> the rule says nothing (the URL check refuses it)"
 out="$(validate_config backup.target 'u:SENT@host/x' 2>&1)"; assert_contains "$out" "got <redacted>@host/x" "T9: a refused non-URL is shown redacted"
 _rc=0; grep -q 'BACKUP_TARGET_PW_RE' "$ROOT/src/helper/catalog" && _rc=1; assert_status "$_rc" 0 "T10: the old regex is gone"

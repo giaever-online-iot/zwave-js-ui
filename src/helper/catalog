@@ -62,7 +62,9 @@ backup_target_pw_kind() {   # <target> -> prints "userinfo" (a password in the u
 	if [[ "$host" == \[*\]* ]]; then host="${host#*\]}"; fi   # a leading [IPv6]
 	[[ "$host" == *:* ]] || return 0
 	port="${host#*:}"
-	if [ -n "$port" ] && ! [[ "$port" =~ ^[0-9]+$ ]]; then echo cut; fi
+	if [ -z "$port" ]; then   # «u:» and then # or ?: a password that starts with it. «host:/path» is a usable target
+		case "${rest#"$auth"}" in [?#]*) echo cut ;; esac
+	elif ! [[ "$port" =~ ^[0-9]+$ ]]; then echo cut; fi
 	return 0
 }
 

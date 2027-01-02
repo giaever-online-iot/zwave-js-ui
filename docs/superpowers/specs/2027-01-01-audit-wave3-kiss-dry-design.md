@@ -208,7 +208,10 @@ The rule is in bash, in `catalog`, and has two parts. The authority is the text 
 - **Part 2, a password cut short by an unencoded `/`, `?` or `#`.** It applies when an
   `@` comes after the authority. Take the host part: the authority after its last `@`,
   or all of it, without a leading `[…]` (IPv6). If a `:` follows and the text after the
-  first `:` is not empty and not all digits, the target is refused. Why: after the host
+  first `:` is not all digits, the target is refused. An empty text counts too when the
+  authority ends at `?` or `#` (`sftp://u:#pw@h/x`: a password that starts with it;
+  refused today as well), and not when it ends at `/`: `sftp://joe@nas:/volume1/@home/zui`
+  is a usable target with no password in it (`@home` is a real Synology folder). Why: after the host
   only a port number can follow, so this is a typed password, and duplicity itself
   refuses such a target: `urllib`'s `.port` raises, and duplicity's `ParsedUrl`
   (`backend.py`) turns that into `InvalidBackendURL`.
@@ -221,7 +224,9 @@ The rule is in bash, in `catalog`, and has two parts. The authority is the text 
   false positives F1 and F3 and the limit below.
 - **Known limit:** a password of digits only, cut by `?` or `#` (`sftp://u:1234#x@h`),
   reads as host and port, exactly like F1's `s3://h:1?a=b@c`. It is accepted (refused
-  today) and stays in the config. It is always shown redacted. The rsync exception has
+  today) and stays in the config. It is always shown redacted. A password that starts with
+  `/` (`sftp://u:/pw@h`) reads as host and path; it is accepted as today and always shown
+  redacted. The rsync exception has
   the same cost: a typed password cut short in a target that ends in `::module`
   (`rsync://u:pa/ss@h::mod`, accepted today; `rsync://u:pa#ss@h::mod`, refused today)
   is accepted, stays stored and is shown redacted.
@@ -255,6 +260,8 @@ The rule is in bash, in `catalog`, and has two parts. The authority is the text 
 | `s3://h:1?a=b@c` | refused | accepted | F1 |
 | `rclone://remote:path@x` | refused, rewritten at refresh | accepted, never rewritten | F3 |
 | `sftp://u:pa#ss@h/x`, `sftp://u:pa?ss@h/x` | refused, removed at refresh | the same | part 2 |
+| `sftp://u:#pw@h/x`, `sftp://u:?pw@h/x` | refused | refused | part 2, an empty port before `#` or `?` |
+| `sftp://joe@nas:/volume1/@home/zui` | accepted | accepted | an empty port before `/`: a usable target |
 | `sftp://u:pa/ss@h/x`, `sftp://u:pa:ss/x@h` | accepted, shown raw | refused, removed at refresh | F2, part 2 |
 | `sftp://u:1234#x@h` | refused | accepted, shown redacted | the known limit |
 | `rsync://host::module/dir`, also with `@x` at the end | accepted | accepted | rsync exception |
