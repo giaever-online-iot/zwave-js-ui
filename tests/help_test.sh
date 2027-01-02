@@ -96,6 +96,11 @@ assert_contains "$mn" "    value: 10.0.0.7"    "main: narrow styled uses the gen
 mw="$(export UI_ASSUME_TTY=1 UI_COLS=999; plugs_connected() { :; }; main)"
 assert_contains "$mw" "[table]"                "main: wide styled uses the gum table"
 
+# W-2 K13: help asks snapd for the service state once
+: > "$SNAP_DATA/svc.calls"
+( snapctl() { case "$1" in services) echo x >> "$SNAP_DATA/svc.calls"; printf 'Service  Startup  Current  Notes\nzwave-js-ui.zwave-js-ui  enabled  active  -\n' ;; *) : ;; esac; }; plugs_connected() { :; }; main >/dev/null )
+assert_eq "$(grep -c x "$SNAP_DATA/svc.calls")" "1" "S1: one service-state call per help run"
+
 # D13/D14: state-dependent opening block and sudo-marked rows
 out="$(unset SNAPCTL_server_host; plugs_connected() { :; }; main)"
 assert_contains "$out" "Running — web UI: http://<this-machine>:8091   stop: sudo zwave-js-ui.disable" "D13: running block"
