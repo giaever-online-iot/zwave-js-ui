@@ -214,7 +214,9 @@ The rule is in bash, in `catalog`, and has two parts. The authority is the text 
   is a usable target with no password in it (`@home` is a real Synology folder). Why: after the host
   only a port number can follow, so this is a typed password, and duplicity itself
   refuses such a target: `urllib`'s `.port` raises, and duplicity's `ParsedUrl`
-  (`backend.py`) turns that into `InvalidBackendURL`.
+  (`backend.py`) turns that into `InvalidBackendURL`. For the empty text before `#` or
+  `?`, `urllib` does not raise (`.port` is `None`), but the host would be the user name
+  and there is no path, so that target can never work either.
 - **The rsync exception, the same as duplicity's.** `ParsedUrl` lets a failing `.port`
   pass in two cases: the scheme is `rclone`, or the scheme contains `rsync` and the
   target matches `::[^:]*$`. Part 2 skips exactly those targets. This keeps
@@ -222,14 +224,15 @@ The rule is in bash, in `catalog`, and has two parts. The authority is the text 
 - `rclone://` never holds a password: what follows is `remote:path`, not a host.
 - Nothing that `snap set` refuses today for a password becomes accepted, except the two
   false positives F1 and F3 and the limit below.
-- **Known limit:** a password of digits only, cut by `?` or `#` (`sftp://u:1234#x@h`),
-  reads as host and port, exactly like F1's `s3://h:1?a=b@c`. It is accepted (refused
-  today) and stays in the config. It is always shown redacted. A password that starts with
-  `/` (`sftp://u:/pw@h`) reads as host and path; it is accepted as today and always shown
-  redacted. The rsync exception has
-  the same cost: a typed password cut short in a target that ends in `::module`
-  (`rsync://u:pa/ss@h::mod`, accepted today; `rsync://u:pa#ss@h::mod`, refused today)
-  is accepted, stays stored and is shown redacted.
+- **Known limit:** a password whose part before the first unencoded `/`, `?` or `#` is
+  digits only reads as host and port, exactly like F1's `s3://h:1?a=b@c`. It is accepted
+  (`sftp://u:1234#x@h`, refused today; `sftp://u:12/pw@h/x`, accepted today as well) and
+  stays in the config. It is always shown redacted. A password that starts with `/`
+  (`sftp://u:/pw@h`) reads as host and path; it is accepted as today and always shown
+  redacted. The rsync exception has the same cost: a typed password cut short in a target
+  that ends in `::module` (`rsync://u:pa/ss@h::mod`, accepted today;
+  `rsync://u:pa#ss@h::mod`, refused today) is accepted, stays stored and is shown
+  redacted.
 - `validate_config` uses both parts; the message is today's (no value, points to
   `set-credential`). The gate of `migrate_backup_password` uses part 1 only: those are
   the passwords Python can decode. The regex `BACKUP_TARGET_PW_RE` goes.
@@ -239,7 +242,8 @@ The rule is in bash, in `catalog`, and has two parts. The authority is the text 
   of failing each night, so the hook logs why, without the value: «backup.target:
   removed. Its password held an unencoded /, ? or #, so it never worked. Set the target
   again without the password and store the password with: sudo zwave-js-ui.backup
-  set-credential BACKEND_PASSWORD». A digits-only one (the limit) stays stored.
+  set-credential BACKEND_PASSWORD». One with only digits before the cut (the limit)
+  stays stored.
 - `redact_url` moves to `functions` and is the only redaction. Rule: a target without
   `@` is printed as it is. With an `@`: the scheme and `://` when it has them, then
   `<redacted>@`, then what follows the **last** `@`. So `u:pw@host/x` (no scheme, as
@@ -283,8 +287,12 @@ Two exits leave one today: duplicity fails, and the gpg agent cannot start
 none. When duplicity fails, the folder is removed only when the snap created it in this
 run and it is still empty. A folder given with `--into` that existed before is never
 removed (it is still checked for being empty first). A folder with partial files stays
-for inspection. Tests (fail on old code): a failing agent stub and a failing duplicity
-stub each leave no `restored/<stamp>`; an `--into` folder that existed stays.
+for inspection. When the default destination was used and this run made the folder, its
+parent `restored/` is removed too if it is then empty; the parent of an `--into` folder
+is never touched. Tests (fail on old code): a failing agent stub and a failing duplicity
+stub each leave no `restored/<stamp>`; an `--into` folder that existed stays; the empty
+`restored/` goes, one with an older restore in it stays, and so does the parent of a
+failed `--into` folder.
 
 **D11. 03:00 stays in two places, tied by a test.**
 Reading the time from `meta/snap.yaml` at run time was the alternative. It adds a code

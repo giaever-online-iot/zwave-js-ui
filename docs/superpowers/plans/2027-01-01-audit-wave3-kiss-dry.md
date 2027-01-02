@@ -87,10 +87,10 @@ Where a mistake would hurt, most likely first. Each line names its test and the 
    Test **X5**, Task 1 (it passes on today's code; mutation X7 proves it).
 4. **`configure` runs with `set -e` and now calls three new functions.** A refused target
    prints the one `!!` line and nothing else: no bash error, no value. Test **C10**, Task 5.
-5. **A first failed restore leaves the empty parent `restored/`.** D10 names
-   `restored/<stamp>` only, so the parent stays. Two restores in the same second share one
-   stamp folder, as today. Neither is pinned by a test; say so in the branch review if it
-   matters.
+5. **A failed restore to the default destination removes the empty parent `restored/`
+   too.** The controller's addition at the plan review; an `--into` folder's parent is never
+   touched. Tests **R8**, **R13**, **R14**. Two restores in the same second still share one
+   stamp folder, as today; that is not pinned by a test.
 
 ## Crew
 
