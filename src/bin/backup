@@ -121,7 +121,7 @@ last_run_row() {
 }
 
 cmd_status() {                 # render current backup config as a table
-    local target key onbox="-" retention timer startup
+    local target key onbox="-" timer startup
     target="$(cfg target)"
     key="$(cfg encrypt-key)"
     if [ -n "$key" ]; then
@@ -131,7 +131,6 @@ cmd_status() {                 # render current backup config as a table
             onbox="no (public key only — restore needs the private key)"
         fi
     fi
-    retention="$(cfg retention)"
     startup="$(snapctl services "$SNAP_NAME.backup-timer" 2>/dev/null | awk 'NR==2 { print $2 }')"
     case "$startup" in
         enabled) timer="enabled — runs daily at 03:00 (idle between runs)" ;;
@@ -145,7 +144,7 @@ cmd_status() {                 # render current backup config as a table
         "last run"                   "$(last_run_row)" \
         "encrypt-key"                "${key:-(unset)}" \
         "private key in snap keyring" "$onbox" \
-        "retention (full chains)"    "${retention:-3}" \
+        "retention (full chains)"    "$(retention)" \
         "full backup if older than"  "$(full_if_older)" \
         "timer"                      "$timer"
 }

@@ -130,7 +130,7 @@ assert_contains "$out" "target" "status: target row"
 assert_contains "$out" "sftp://nas/zui" "status: target value"
 assert_contains "$out" "(unset)" "status: unset encrypt-key"
 assert_contains "$out" "$SNAP_DATA/backups" "status: dir row"
-assert_contains "$out" "3" "status: default retention"
+_rc=0; printf '%s\n' "$out" | grep -Eq 'retention \(full chains\)[[:space:]]+3$' || _rc=1; assert_status "$_rc" 0 "status: default retention is 3 (the row, not any 3 in the output)"
 
 # --- create-key blocked (no agent): must suggest the interactive pick-key pipe ---
 _ck="$( (ensure_agent() { return 1; }; cmd_create_key 2>&1) )"; _ckrc=$?
@@ -371,6 +371,7 @@ DUP_RC=1 DUP_PARTIAL=1 t11run >/dev/null; assert_eq "$(stamps)" "1" "R11: a fold
 _rc=0; [ -e "$(find "$t11d/restored" -mindepth 1 -maxdepth 1)/partial" ] || _rc=1; assert_status "$_rc" 0 "R11: with its file"
 o="$(t11run --into "$t11/ok")"; assert_status "$?" 0 "R12: a good restore still works"; _rc=0; [ -d "$t11/ok" ] || _rc=1; assert_status "$_rc" 0 "R12: and keeps the folder it made"
 rm -rf "$t11"
+_rc=0; SNAPCTL_backup_retention=5 cmd_status | grep -Eq 'retention \(full chains\)[[:space:]]+5$' || _rc=1; assert_status "$_rc" 0 "K13: status shows the configured retention"
 
 # W-4 fix wave 4: the root path (sudo, the 03:00 timer) runs under umask 077, so what backup creates is private
 t9u="$(mktemp -d)"; t9ud="$(mktemp -d)"
