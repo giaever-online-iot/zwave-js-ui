@@ -248,6 +248,20 @@ out="$(UI_ASSUME_TTY=1 GUM_CONFIRM=1 GUM_CHOOSE_QUEUE="$MQ" GUM_INPUT_QUEUE="$MI
 assert_contains "$out" "Editing settings.json" "N15: warning shown when running"
 assert_contains "$(cat "$GUM_LOG")" "confirm" "N15: restart offered when running"
 
+# W-2 D12: MQTT edits start from the current value, like Settings; the password never does (the yq stub reads "old")
+: > "$GUM_LOG"; printf '%s\n' "mqtt.host" "← Back" > "$MQ"; printf 'broker.local\n' > "$MI"
+UI_ASSUME_TTY=1 GUM_CONFIRM=1 GUM_CHOOSE_QUEUE="$MQ" GUM_INPUT_QUEUE="$MI" nav_mqtt >/dev/null 2>&1
+assert_contains "$(cat "$GUM_LOG")" "input --value old --header mqtt.host = " "N20: mqtt.host edit starts from the current value"
+: > "$GUM_LOG"; printf '%s\n' "mqtt.auth" "true" "← Back" > "$MQ"
+UI_ASSUME_TTY=1 GUM_CONFIRM=1 GUM_CHOOSE_QUEUE="$MQ" nav_mqtt >/dev/null 2>&1
+assert_contains "$(cat "$GUM_LOG")" "choose --selected old " "N20: mqtt.auth edit preselects the current value"
+: > "$GUM_LOG"; printf '%s\n' "mqtt.password" "← Back" > "$MQ"; printf 'newpw\n' > "$MI"
+out="$(UI_ASSUME_TTY=1 GUM_CONFIRM=1 GUM_CHOOSE_QUEUE="$MQ" GUM_INPUT_QUEUE="$MI" nav_mqtt 2>&1)"
+assert_contains "$(grep '^input' "$GUM_LOG")" "input --password --header mqtt.password = " "N21: the password is asked for hidden"
+assert_not_contains "$(grep '^input' "$GUM_LOG")" "--value" "N21: the password edit never pre-fills"
+assert_not_contains "$(grep '^input' "$GUM_LOG")" "old" "N21: the stored password never reaches gum"
+assert_contains "$out" "mqtt.password set to (hidden)" "N21: and is not echoed back"
+
 # N16: TERM=dumb -> explanation, rc 2
 out="$(TERM=dumb UI_ASSUME_TTY=1 main </dev/null 2>&1)"; st=$?
 assert_status "$st" "2" "N16: TERM=dumb -> returns 2"

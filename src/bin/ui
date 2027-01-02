@@ -11,6 +11,22 @@ nav_shown() {                  # $1 key, $2 value -> what the navigator may disp
     else printf '%s' "$2"; fi
 }
 
+nav_edit_value() {             # $1 label, $2 type (bool | secret | anything else), $3 current value -> the new value;
+                               # rc 2 when cancelled. An edit starts from the current value; a secret is never pre-filled.
+    case "$2" in
+        bool)   ui_choose --selected "$3" "$1 =" "" "true" "false" ;;
+        secret) ui_input --password "$1 = " ;;
+        *)      ui_input --value "$3" "$1 = " ;;
+    esac
+}
+
+nav_offer_restart() {          # after a change the daemon reads at start: offer the restart, or say when it applies
+    case "$(service_state)" in
+        *" active") if ui_confirm "Restart $SNAP_NAME to apply?"; then "${NAV_BIN:-$SNAP/bin}/restart"; fi ;;
+        *) ui_print "Takes effect when the service starts." ;;
+    esac
+}
+
 nav_settings() {               # browse the catalog; edit via snapctl (nav_set_apply validates + re-seeds + offers restart,
                                # because snapd skips the configure hook for in-app snapctl writes)
     local choice key type def desc cur raw act new
@@ -31,15 +47,7 @@ nav_settings() {               # browse the catalog; edit via snapctl (nav_set_a
         act="$(ui_choose "Action for $key" "" "← Back" "Edit" "Reset to default")" || continue
         case "$act" in
             Edit)
-                if [ "$type" = bool ]; then
-                    new="$(ui_choose --selected "$raw" "$key =" "" "true" "false")" || continue
-                else
-                    if catalog_is_secret "$key"; then
-                        new="$(ui_input --password "$key = ")" || continue
-                    else
-                        new="$(ui_input --value "$raw" "$key = ")" || continue
-                    fi
-                fi
+                new="$(nav_edit_value "$key" "$type" "$raw")" || continue
                 nav_set_apply "$key" "$new" set ;;
             "Reset to default") nav_set_apply "$key" "" unset ;;
             *) : ;;
@@ -84,11 +92,7 @@ nav_set_apply() {              # $1 key, $2 value, $3 set|unset. snapd commits i
     fi
     applies="$(catalog_field "$key" 6)"
     case "$applies" in
-        daemon)
-            case "$(service_state)" in
-                *" active") if ui_confirm "Restart $SNAP_NAME to apply?"; then "${NAV_BIN:-$SNAP/bin}/restart"; fi ;;
-                *) ui_print "Takes effect when the service starts." ;;
-            esac ;;
+        daemon) nav_offer_restart ;;
         backup) ui_print "Used by the next backup run." ;;
     esac
     ui_pause
@@ -191,17 +195,12 @@ mqtt.password	secret"
         [ "$choice" = "← Back" ] && return
         path="${choice%% = *}"
         type="$(printf '%s\n' "$fields" | awk -F'\t' -v k="$path" '$1==k{print $2}')"
-        if [ "$type" = bool ]; then new="$(ui_choose "$path =" "" "true" "false")" || continue
-        elif [ "$type" = secret ]; then new="$(ui_input --password "$path = ")" || continue
-        else new="$(ui_input "$path = ")" || continue; fi
+        cur=""; [ "$type" = secret ] || cur="$(mqtt_get "$path")"     # the password is never read for the edit
+        new="$(nav_edit_value "$path" "$type" "$cur")" || continue
         if mqtt_set "$path" "$new" "$type"; then
             local shown="$new"; [ "$type" = secret ] && [ -n "$new" ] && shown="(hidden)"
             ui_ok "$path set to $shown"
-            if [ "$running" = 1 ]; then
-                if ui_confirm "Restart $SNAP_NAME to apply?"; then "${NAV_BIN:-$SNAP/bin}/restart"; fi
-            else
-                ui_print "Takes effect when the service starts."
-            fi
+            nav_offer_restart
         else
             ui_err "Could not write $path — settings.json unchanged"
         fi
