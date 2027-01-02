@@ -22,6 +22,7 @@ _rc=0; [ ! -e "$ROOT/src/hooks/pre-refresh" ] || _rc=1; assert_status "$_rc" 0 "
 assert_not_contains "$(cat "$C")" '`pre-refresh` —' "W-2 D1: CLAUDE.md lists no pre-refresh hook"
 assert_contains "$(cat "$C")" "daemon_config_digest" "CLAUDE.md documents the digest gate"
 assert_eq "$(yq '.apps.backup-timer.timer' "$Y")" "03:00" "D8: backup timer at 03:00"
+assert_eq "$(grep -c "runs daily at $(yq '.apps.backup-timer.timer' "$Y") " "$ROOT/src/bin/backup")" "1" "W-2 D11: backup status names the time the timer in snapcraft.yaml has"
 for _c in enable disable restart exec ui logs backup help; do assert_contains "$(cat "$R")" "zwave-js-ui.$_c" "C23: README lists zwave-js-ui.$_c"; done
 assert_contains "$(cat "$R")" "gpg-public-keys" "D15: README documents gpg-public-keys"
 assert_contains "$(cat "$R")" 'snap unset zwave-js-ui <key>' "C23: README explains unset"
